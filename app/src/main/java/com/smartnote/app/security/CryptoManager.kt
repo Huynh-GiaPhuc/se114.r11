@@ -9,6 +9,7 @@ import androidx.security.crypto.MasterKey
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -17,7 +18,7 @@ import javax.inject.Singleton
 
 @Singleton
 class CryptoManager @Inject constructor(
-    context: Context
+    @ApplicationContext context: Context
 ) {
     private val masterKey = MasterKey.Builder(context)
         .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)

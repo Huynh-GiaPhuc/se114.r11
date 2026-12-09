@@ -9,14 +9,15 @@
     <application
         android:name="com.smartnote.app.SmartNoteApp"
         android:allowBackup="true"
-        android:icon="@android:drawable/ic_menu_edit"
-        android:label="Smart Note"
+        android:icon="@drawable/ic_safenote"
+        android:label="SafeNote"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.SafeNote">
         <activity
             android:name="com.smartnote.app.MainActivity"
             android:exported="true"
-            android:theme="@android:style/Theme.Material.NoActionBar">
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.SafeNote.Starting">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

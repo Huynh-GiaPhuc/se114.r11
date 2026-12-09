@@ -12,7 +12,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
-import net.zetetic.database.sqlcipher.SupportFactory
+import net.sqlcipher.database.SQLiteDatabase
+import net.sqlcipher.database.SupportFactory
 import javax.inject.Singleton
 
 @Module
@@ -25,6 +26,7 @@ object DatabaseModule {
         @ApplicationContext context: Context,
         cryptoManager: CryptoManager
     ): SmartNoteDatabase {
+        SQLiteDatabase.loadLibs(context)
         val passphraseBytes = cryptoManager.getOrCreateDatabasePassphrase()
         val factory = SupportFactory(passphraseBytes)
 

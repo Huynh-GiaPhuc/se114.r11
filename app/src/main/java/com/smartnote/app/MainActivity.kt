@@ -1,49 +1,40 @@
 package com.smartnote.app
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import com.smartnote.app.ui.theme.SmartNoteTheme
+import androidx.fragment.app.FragmentActivity
+import com.smartnote.app.domain.repository.CategoryRepository
+import com.smartnote.app.domain.repository.NoteRepository
+import com.smartnote.app.security.BiometricAuthManager
+import com.smartnote.app.security.CryptoManager
+import com.smartnote.app.security.SecurityManager
+import com.smartnote.app.ui.SafeNote
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    @Inject lateinit var notes: NoteRepository
+    @Inject lateinit var categories: CategoryRepository
+    @Inject lateinit var security: SecurityManager
+    @Inject lateinit var crypto: CryptoManager
+    @Inject lateinit var biometrics: BiometricAuthManager
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_SafeNote)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            SmartNoteTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Smart Note App",
-                        modifier = Modifier.padding(innerPadding)
-                    )
-                }
-            }
-        }
+        setContent { SafeNote(this) }
     }
-}
 
-@Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Welcome to $name!",
-        modifier = modifier
-    )
-}
+    override fun onStart() {
+        super.onStart()
+        security.onAppForegrounded()
+    }
 
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    SmartNoteTheme {
-        Greeting("Smart Note App")
+    override fun onStop() {
+        if (!isChangingConfigurations) security.onAppBackgrounded()
+        super.onStop()
     }
 }

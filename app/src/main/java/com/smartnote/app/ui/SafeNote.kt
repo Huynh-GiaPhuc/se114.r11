@@ -1,0 +1,655 @@
+package com.smartnote.app.ui
+
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.navigation.compose.*
+import androidx.navigation.navArgument
+import androidx.navigation.NavType
+import com.smartnote.app.domain.model.Category
+import com.smartnote.app.domain.model.Note
+import com.smartnote.app.MainActivity
+import com.smartnote.app.R
+import com.smartnote.app.ui.theme.SmartNoteTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+private val noteColors = listOf("#FFF59D", "#FFD6E7", "#D1E8FF", "#CDEED9", "#E6DAFF")
+private val colorNames = listOf("Vàng", "Hồng", "Xanh dương", "Xanh lá", "Tím")
+
+@Composable
+fun SafeNote(activity: MainActivity) {
+    val preferences = remember { activity.getSharedPreferences("appearance", 0) }
+    var theme by remember { mutableStateOf(preferences.getString("theme", "Hệ thống")) }
+    val unlocked by activity.security.isUnlocked.collectAsState()
+    val navigationState = rememberSaveableStateHolder()
+    val biometrics = activity.biometrics
+    val biometricAvailable = biometrics.isBiometricAvailable()
+    val darkTheme = when (theme) {
+        "Tối" -> true
+        "Sáng" -> false
+        else -> isSystemInDarkTheme()
+    }
+    SideEffect {
+        val insets = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        insets.isAppearanceLightStatusBars = !darkTheme
+        insets.isAppearanceLightNavigationBars = !darkTheme
+    }
+    SmartNoteTheme(darkTheme = darkTheme, dynamicColor = false) {
+        Surface(Modifier.fillMaxSize()) {
+            if (unlocked) {
+                navigationState.SaveableStateProvider("notes") {
+                    NotesNavigation(activity, theme.orEmpty(), biometricAvailable) {
+                        theme = it
+                        preferences.edit().putString("theme", it).apply()
+                    }
+                }
+            } else {
+                var error by remember { mutableStateOf("") }
+                var pin by remember { mutableStateOf("") }
+                Column(
+                    Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text("SafeNote", style = MaterialTheme.typography.headlineLarge)
+                    Text("Nhập PIN để mở sổ ghi chú")
+                    Spacer(Modifier.height(16.dp))
+                    PinField(pin, "PIN") { pin = it; error = "" }
+                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                    Button(enabled = pin.length >= 4, onClick = {
+                        if (!activity.security.unlockWithPin(pin)) error = "PIN không đúng"
+                        pin = ""
+                    }) { Text("Mở khóa") }
+                    if (activity.crypto.isBiometricLockEnabled() && biometricAvailable) {
+                        TextButton(onClick = {
+                            biometrics.promptBiometricAuth(
+                                activity, "Mở khóa SafeNote", "Xác thực để mở ghi chú",
+                                activity.security::unlockWithBiometrics, { error = it }
+                            )
+                        }) { Text("Dùng sinh trắc học") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinField(value: String, label: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value, { onChange(it.filter { char -> char in '0'..'9' }.take(8)) },
+        label = { Text(label) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        visualTransformation = PasswordVisualTransformation()
+    )
+}
+
+@Composable
+private fun NotesNavigation(activity: MainActivity, theme: String, biometricAvailable: Boolean, setTheme: (String) -> Unit) {
+    val nav = rememberNavController()
+    val allCategories by remember { activity.categories.getAllCategories() }.collectAsState(emptyList())
+    val back: () -> Unit = { nav.popBackStack() }
+    NavHost(nav, startDestination = "home", enterTransition = { fadeIn() }, exitTransition = { fadeOut() }) {
+        composable("home") {
+            Home(activity, allCategories, { nav.navigate(if (it == 0L) "edit/0" else "note/$it") }, { nav.navigate(it) })
+        }
+        composable("note/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val id = requireNotNull(entry.arguments).getLong("id")
+            LoadNote(activity, id, back) { note ->
+                NoteDetails(activity, note, back) { nav.navigate("edit/$id") }
+            }
+        }
+        composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val id = requireNotNull(entry.arguments).getLong("id")
+            if (id == 0L) {
+                Editor(activity, Note(title = "", content = ""), allCategories, back)
+            } else {
+                LoadNote(activity, id, back) { note -> Editor(activity, note, allCategories, back) }
+            }
+        }
+        composable("categories") { Categories(activity, allCategories, back) }
+        composable("trash") { Trash(activity, back) }
+        composable("settings") { Settings(activity, theme, biometricAvailable, setTheme, back) }
+    }
+}
+
+private data class NoteLookup(val note: Note?)
+
+@Composable
+private fun LoadNote(activity: MainActivity, id: Long, back: () -> Unit, content: @Composable (Note) -> Unit) {
+    val result by remember(id) { activity.notes.getNoteById(id).map(::NoteLookup) }.collectAsState(null)
+    val note = result?.note
+    if (note != null && !note.isTrashed) {
+        content(note)
+    } else {
+        Screen("Ghi chú", back) {
+            Text(if (result == null) "Đang mở ghi chú…" else "Ghi chú không còn khả dụng", Modifier.padding(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Screen(
+    title: String,
+    back: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    floatingAction: @Composable () -> Unit = {},
+    content: @Composable () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title) },
+                navigationIcon = {
+                    if (back != null) TextButton(onClick = back) { Text("Quay lại") }
+                },
+                actions = actions
+            )
+        },
+        floatingActionButton = floatingAction
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) { content() }
+    }
+}
+
+@Composable
+private fun Home(activity: MainActivity, categories: List<Category>, open: (Long) -> Unit, navigate: (String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var grid by rememberSaveable { mutableStateOf(true) }
+    var menu by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val activeCategory = categories.firstOrNull { it.id == categoryId }
+    val flow = remember(query, activeCategory?.id) {
+        when {
+            query.isNotBlank() -> activity.notes.searchNotes(query.trim())
+            activeCategory != null -> activity.notes.getNotesByCategory(activeCategory.id)
+            else -> activity.notes.getAllActiveNotes()
+        }
+    }
+    val notes by flow.collectAsState(emptyList())
+    val visible = notes.filter { note -> activeCategory == null || note.categories.any { it.id == activeCategory.id } }
+        .sortedWith(compareByDescending<Note> { it.isPinned }.thenByDescending { it.updatedAt })
+    val colors = MaterialTheme.colorScheme
+    Scaffold(floatingActionButton = {
+        FloatingActionButton(onClick = { open(0) }, containerColor = colors.tertiaryContainer) {
+            NoteIcon(R.drawable.ic_add, "Tạo ghi chú")
+        }
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(16.dp))
+            Surface(color = colors.surfaceVariant, shape = RoundedCornerShape(24.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        IconButton(onClick = { menu = true }) { NoteIcon(R.drawable.ic_menu, "Menu") }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(if (grid) "Chế độ danh sách" else "Chế độ lưới") },
+                                onClick = { grid = !grid; menu = false }
+                            )
+                            listOf("Danh mục" to "categories", "Thùng rác" to "trash", "Cài đặt" to "settings").forEach { (label, route) ->
+                                DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; navigate(route) })
+                            }
+                            if (categories.isNotEmpty()) {
+                                HorizontalDivider()
+                                DropdownMenuItem(text = { Text("Tất cả ghi chú") }, onClick = { categoryId = null; menu = false })
+                                categories.forEach { category ->
+                                    DropdownMenuItem(text = { Text(category.name) }, onClick = { categoryId = category.id; menu = false })
+                                }
+                            }
+                        }
+                    }
+                    BasicTextField(
+                        value = query, onValueChange = { query = it },
+                        modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Tìm ghi chú" },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                        cursorBrush = SolidColor(colors.tertiary),
+                        decorationBox = { field ->
+                            Box {
+                                if (query.isEmpty()) Text("SafeNote", color = colors.tertiary)
+                                field()
+                            }
+                        }
+                    )
+                    IconButton(onClick = { focus.requestFocus(); keyboard?.show() }) { NoteIcon(R.drawable.ic_search, "Tìm kiếm") }
+                }
+            }
+            if (activeCategory != null) {
+                FilterChip(true, { categoryId = null }, label = { Text("${activeCategory.name} ×") })
+            }
+            if (visible.isEmpty()) Text("Chưa có ghi chú phù hợp", Modifier.padding(vertical = 24.dp))
+            LazyVerticalGrid(
+                columns = if (grid) GridCells.Adaptive(156.dp) else GridCells.Fixed(1),
+                contentPadding = PaddingValues(top = 32.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(visible, key = { it.id }) { note ->
+                    val accent = runCatching { Color(AndroidColor.parseColor(note.colorHex)) }.getOrDefault(colors.outline)
+                    OutlinedCard(
+                        onClick = { open(note.id) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = if (grid) 156.dp else 88.dp),
+                        colors = CardDefaults.outlinedCardColors(containerColor = colors.surfaceVariant),
+                        border = BorderStroke(1.dp, colors.outline)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.size(8.dp).background(accent, CircleShape))
+                                Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary,
+                                    style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (note.isPinned) Text("Đã ghim", style = MaterialTheme.typography.labelMedium)
+                            if (note.content.isNotBlank()) Text(formatNote(note.content), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name },
+                                style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteIcon(id: Int, description: String) {
+    Icon(painterResource(id), contentDescription = description)
+}
+
+@Composable
+private fun NoteDetails(activity: MainActivity, note: Note, back: () -> Unit, edit: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var confirmTrash by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    if (confirmTrash) Confirmation("Chuyển ghi chú vào thùng rác?", "Chuyển", { confirmTrash = false }) {
+        confirmTrash = false
+        if (!busy) {
+            busy = true
+            scope.launch(Dispatchers.Main.immediate) {
+                try {
+                    if (activity.perform("Không chuyển được ghi chú") { activity.notes.moveNoteToTrash(note.id) }) back()
+                } finally { busy = false }
+            }
+        }
+    }
+
+    Scaffold(topBar = {
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(start = 8.dp, top = 12.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Surface(color = colors.surfaceVariant) {
+                IconButton(onClick = back) { NoteIcon(R.drawable.ic_back, "Quay lại") }
+            }
+            Row(Modifier.background(colors.surfaceVariant)) {
+                IconButton(onClick = edit, enabled = !busy) { NoteIcon(R.drawable.ic_edit, "Sửa ghi chú") }
+                IconButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch(Dispatchers.Main.immediate) {
+                        try {
+                            activity.perform("Không đổi được trạng thái ghim") {
+                                activity.notes.updateNote(note.copy(isPinned = !note.isPinned), note.categories.map { it.id })
+                            }
+                        } finally { busy = false }
+                    }
+                }) {
+                    NoteIcon(if (note.isPinned) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark,
+                        if (note.isPinned) "Bỏ ghim" else "Ghim")
+                }
+                IconButton(onClick = { activity.shareNote(note.title, note.content) }) { NoteIcon(R.drawable.ic_share, "Chia sẻ") }
+                IconButton(onClick = { confirmTrash = true }, enabled = !busy) { NoteIcon(R.drawable.ic_trash, "Chuyển vào thùng rác") }
+            }
+        }
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp)) {
+            val date = remember(note.updatedAt) {
+                java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault()).format(java.util.Date(note.updatedAt))
+            }
+            Text(date, style = MaterialTheme.typography.labelMedium, color = colors.tertiary)
+            Spacer(Modifier.height(12.dp))
+            Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary, style = MaterialTheme.typography.titleLarge)
+            if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name }, style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider(color = colors.outline)
+            Spacer(Modifier.height(8.dp))
+            Text(formatNote(note.content), style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+private fun MainActivity.shareNote(title: String, content: String) {
+    val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, listOf(title, formatNote(content).text).filter { it.isNotBlank() }.joinToString("\n\n"))
+    startActivity(Intent.createChooser(intent, "Chia sẻ ghi chú"))
+}
+
+@Composable
+private fun Editor(activity: MainActivity, note: Note, categories: List<Category>, back: () -> Unit) {
+    var title by rememberSaveable(note.id) { mutableStateOf(note.title) }
+    var body by rememberSaveable(note.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(note.content)) }
+    var color by rememberSaveable(note.id) { mutableStateOf(note.colorHex) }
+    var pinned by rememberSaveable(note.id) { mutableStateOf(note.isPinned) }
+    var selected by rememberSaveable(note.id) { mutableStateOf(ArrayList(note.categories.map { it.id })) }
+    var busy by remember { mutableStateOf(false) }
+    var discard by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val dirty = title != note.title || body.text != note.content || color != note.colorHex ||
+        pinned != note.isPinned || selected.toSet() != note.categories.map { it.id }.toSet()
+    val leave: () -> Unit = { if (!busy) { if (dirty) discard = true else back() } }
+    BackHandler(onBack = leave)
+    if (discard) Confirmation("Bỏ thay đổi?", "Bỏ thay đổi", { discard = false }, back)
+    Screen(if (note.id == 0L) "Ghi chú mới" else "Ghi chú", leave, actions = {
+        TextButton(enabled = !busy && (title.isNotBlank() || body.text.isNotBlank()), onClick = {
+            busy = true
+            scope.launch(Dispatchers.Main.immediate) {
+                try {
+                    val draft = note.copy(title = title.trim(), content = body.text, colorHex = color, isPinned = pinned, updatedAt = System.currentTimeMillis())
+                    val ids = selected.filter { id -> categories.any { it.id == id } }
+                    if (note.id == 0L) activity.notes.insertNote(draft, ids) else activity.notes.updateNote(draft, ids)
+                    back()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    activity.message("Không lưu được ghi chú")
+                } finally {
+                    busy = false
+                }
+            }
+        }) { Text("Lưu") }
+    }) {
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Tiêu đề") }, singleLine = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Đậm" to "**", "Nghiêng" to "_", "Mã" to "`").forEach { (label, mark) ->
+                    OutlinedButton(onClick = {
+                        val start = body.selection.min
+                        val end = body.selection.max
+                        val text = body.text.replaceRange(start, end, mark + body.text.substring(start, end) + mark)
+                        body = TextFieldValue(text, TextRange(if (start == end) start + mark.length else end + mark.length * 2))
+                    }) { Text(label) }
+                }
+            }
+            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Nội dung Markdown") }, minLines = 5)
+            if (body.text.isNotBlank()) {
+                Text("Xem trước", style = MaterialTheme.typography.labelLarge)
+                Text(formatNote(body.text))
+            }
+            Text("Màu ghi chú", style = MaterialTheme.typography.titleSmall)
+            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(noteColors.size) { index ->
+                    FilterChip(color == noteColors[index], { color = noteColors[index] }, label = { Text(colorNames[index]) })
+                }
+            }
+            Text("Danh mục", style = MaterialTheme.typography.titleSmall)
+            if (categories.isEmpty()) Text("Tạo danh mục từ menu trên trang chủ.")
+            categories.forEach { category ->
+                FilterChip(category.id in selected, {
+                    selected = ArrayList(if (category.id in selected) selected - category.id else selected + category.id)
+                }, label = { Text(category.name) })
+            }
+            FilterChip(pinned, { pinned = !pinned }, label = { Text("Ghim ghi chú") })
+            if (title.isNotBlank() || body.text.isNotBlank()) TextButton(onClick = {
+                val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, listOf(title, formatNote(body.text).text).filter { it.isNotBlank() }.joinToString("\n\n"))
+                activity.startActivity(Intent.createChooser(intent, "Chia sẻ ghi chú"))
+            }) { Text("Chia sẻ") }
+            if (note.id != 0L) TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch(Dispatchers.Main.immediate) {
+                    try {
+                        if (activity.perform("Không chuyển được ghi chú vào thùng rác") { activity.notes.moveNoteToTrash(note.id) }) back()
+                    } finally {
+                        busy = false
+                    }
+                }
+            }) { Text("Chuyển vào thùng rác") }
+        }
+    }
+}
+
+internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString =
+    androidx.compose.ui.text.buildAnnotatedString {
+        val pattern = Regex("""\*\*([^\r\n]+?)\*\*|(?<![\p{L}\p{N}_])_([^_\r\n]+)_(?![\p{L}\p{N}_])|`([^`\r\n]+)`""")
+        var offset = 0
+        for (match in pattern.findAll(text)) {
+            append(text.substring(offset, match.range.first))
+            val style = when {
+                match.groups[1] != null -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                match.groups[2] != null -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                else -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+            }
+            pushStyle(style)
+            append(match.groupValues.drop(1).first { it.isNotEmpty() })
+            pop()
+            offset = match.range.last + 1
+        }
+        append(text.substring(offset))
+    }
+
+private fun MainActivity.message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+private suspend fun MainActivity.perform(failure: String, action: suspend () -> Unit): Boolean = try {
+    action()
+    true
+} catch (error: CancellationException) {
+    throw error
+} catch (_: Exception) {
+    message(failure)
+    false
+}
+
+@Composable
+private fun Confirmation(title: String, action: String, dismiss: () -> Unit, accept: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss, title = { Text(title) },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Hủy") } },
+        confirmButton = { TextButton(onClick = accept) { Text(action) } }
+    )
+}
+
+@Composable
+private fun Categories(activity: MainActivity, categories: List<Category>, back: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf<Category?>(null) }
+    var deleting by remember { mutableStateOf<Category?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Screen("Danh mục", back, floatingAction = {
+        ExtendedFloatingActionButton(onClick = { editing = Category(name = "") }) { Text("+ Danh mục") }
+    }) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 88.dp)) {
+            if (categories.isEmpty()) Text("Chưa có danh mục")
+            categories.forEach { category ->
+                ListItem(headlineContent = { Text(category.name) }, trailingContent = {
+                    Row {
+                        TextButton(onClick = { editing = category }) { Text("Sửa") }
+                        TextButton(onClick = { deleting = category }) { Text("Xóa") }
+                    }
+                })
+                HorizontalDivider()
+            }
+        }
+    }
+    editing?.let { category ->
+        var name by remember(category) { mutableStateOf(category.name) }
+        val duplicate = categories.any { it.id != category.id && it.name.equals(name.trim(), ignoreCase = true) }
+        AlertDialog(
+            onDismissRequest = { if (!busy) editing = null }, title = { Text("Tên danh mục") },
+            text = {
+                OutlinedTextField(name, { name = it }, singleLine = true, isError = duplicate,
+                    supportingText = { if (duplicate) Text("Tên danh mục đã tồn tại") })
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { editing = null }) { Text("Hủy") } },
+            confirmButton = {
+                TextButton(enabled = !busy && name.isNotBlank() && !duplicate, onClick = {
+                    busy = true
+                    scope.launch(Dispatchers.Main.immediate) {
+                        try {
+                            if (activity.perform("Không lưu được danh mục") {
+                                val updated = category.copy(name = name.trim())
+                                if (category.id == 0L) activity.categories.insertCategory(updated)
+                                else activity.categories.updateCategory(updated)
+                            }) editing = null
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text("Lưu") }
+            }
+        )
+    }
+    deleting?.let { category ->
+        Confirmation("Xóa danh mục ${category.name}?", "Xóa", { deleting = null }) {
+            deleting = null
+            scope.launch(Dispatchers.Main.immediate) { activity.perform("Không xóa được danh mục") { activity.categories.deleteCategory(category) } }
+        }
+    }
+}
+
+@Composable
+private fun Trash(activity: MainActivity, back: () -> Unit) {
+    val notes by remember { activity.notes.getTrashedNotes() }.collectAsState(emptyList())
+    val scope = rememberCoroutineScope()
+    var deleteId by remember { mutableStateOf<Long?>(null) }
+    Screen("Thùng rác", back, actions = {
+        TextButton(enabled = notes.isNotEmpty(), onClick = { deleteId = 0 }) { Text("Dọn sạch") }
+    }) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+            if (notes.isEmpty()) Text("Thùng rác trống")
+            notes.forEach { note ->
+                ListItem(headlineContent = { Text(note.title.ifBlank { "Không tiêu đề" }) }, supportingContent = {
+                    Text(formatNote(note.content), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                })
+                Row {
+                    TextButton(
+                        modifier = Modifier.semantics { contentDescription = "Khôi phục ghi chú ${note.title}" },
+                        onClick = {
+                            scope.launch(Dispatchers.Main.immediate) { activity.perform("Không khôi phục được ghi chú") { activity.notes.restoreNote(note.id) } }
+                        }
+                    ) { Text("Khôi phục") }
+                    TextButton(onClick = { deleteId = note.id }) { Text("Xóa vĩnh viễn") }
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+    deleteId?.let { id ->
+        Confirmation(if (id == 0L) "Xóa vĩnh viễn mọi ghi chú trong thùng rác?" else "Xóa vĩnh viễn ghi chú này?",
+            "Xóa vĩnh viễn", { deleteId = null }) {
+            deleteId = null
+            scope.launch(Dispatchers.Main.immediate) {
+                activity.perform("Không xóa được ghi chú") {
+                    if (id == 0L) activity.notes.emptyTrash() else activity.notes.deleteNotePermanently(id)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Settings(activity: MainActivity, theme: String, biometricAvailable: Boolean, setTheme: (String) -> Unit, back: () -> Unit) {
+    var hasPin by remember { mutableStateOf(activity.crypto.isAppLockEnabled()) }
+    var biometric by remember { mutableStateOf(activity.crypto.isBiometricLockEnabled()) }
+    var changePin by remember { mutableStateOf(false) }
+    Screen("Cài đặt", back) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Giao diện", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Hệ thống", "Sáng", "Tối").forEach {
+                    FilterChip(theme == it, { setTheme(it) }, label = { Text(it) })
+                }
+            }
+            HorizontalDivider()
+            Text("Khóa ứng dụng", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(onClick = { changePin = true }) { Text(if (hasPin) "Đổi PIN" else "Thiết lập PIN") }
+            ListItem(headlineContent = { Text("Mở khóa sinh trắc học") }, supportingContent = {
+                if (!biometricAvailable) Text("Thiết bị chưa hỗ trợ hoặc chưa đăng ký xác thực")
+                else if (!hasPin) Text("Thiết lập PIN trước khi bật")
+            }, trailingContent = {
+                Switch(biometric, {
+                    activity.crypto.setBiometricLockEnabled(it)
+                    biometric = it
+                }, enabled = hasPin && biometricAvailable)
+            })
+            if (hasPin) TextButton(onClick = { activity.security.lockApp() }) { Text("Khóa ngay") }
+            HorizontalDivider()
+            Text("Giới thiệu", style = MaterialTheme.typography.titleMedium)
+            Text("SafeNote · Phiên bản 1.0")
+            Text("Sổ ghi chú cá nhân có danh mục, tìm kiếm, ghim và khóa ứng dụng.")
+        }
+    }
+    if (changePin) {
+        var current by remember { mutableStateOf("") }
+        var next by remember { mutableStateOf("") }
+        var confirmation by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { changePin = false },
+            title = { Text(if (hasPin) "Đổi PIN" else "Thiết lập PIN") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (hasPin) PinField(current, "PIN hiện tại") { current = it }
+                    PinField(next, "PIN mới (4–8 chữ số)") { next = it }
+                    PinField(confirmation, "Nhập lại PIN mới") { confirmation = it }
+                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { changePin = false }) { Text("Hủy") } },
+            confirmButton = {
+                TextButton(enabled = next.length >= 4, onClick = {
+                    when {
+                        hasPin && !activity.crypto.verifyPin(current) -> error = "PIN hiện tại không đúng"
+                        next != confirmation -> error = "Hai PIN mới không khớp"
+                        else -> {
+                            activity.security.setupPin(next)
+                            hasPin = true
+                            changePin = false
+                        }
+                    }
+                }) { Text("Lưu PIN") }
+            }
+        )
+    }
+}

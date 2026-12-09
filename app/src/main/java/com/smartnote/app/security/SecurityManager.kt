@@ -49,10 +49,12 @@ class SecurityManager @Inject constructor(
         }
 
         val timeoutMillis = cryptoManager.getLockTimeoutMillis()
-        val elapsed = System.currentTimeMillis() - backgroundTimestamp
+        val lastBackground = backgroundTimestamp
+        backgroundTimestamp = 0L
+        val elapsed = System.currentTimeMillis() - lastBackground
 
         // If timeout is immediate (0) or elapsed time exceeds timeout threshold
-        if (backgroundTimestamp > 0 && (timeoutMillis <= 0L || elapsed >= timeoutMillis)) {
+        if (lastBackground > 0 && (timeoutMillis <= 0L || elapsed >= timeoutMillis)) {
             _isUnlocked.value = false
         }
     }
