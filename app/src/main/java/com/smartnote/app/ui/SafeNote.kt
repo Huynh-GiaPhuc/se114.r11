@@ -203,15 +203,10 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
     val keyboard = LocalSoftwareKeyboardController.current
     val activeCategory = categories.firstOrNull { it.id == categoryId }
     val flow = remember(query, activeCategory?.id) {
-        when {
-            query.isNotBlank() -> activity.notes.searchNotes(query.trim())
-            activeCategory != null -> activity.notes.getNotesByCategory(activeCategory.id)
-            else -> activity.notes.getAllActiveNotes()
-        }
+        activity.notes.searchNotes(query, activeCategory?.id)
     }
     val notes by flow.collectAsState(emptyList())
-    val visible = notes.filter { note -> activeCategory == null || note.categories.any { it.id == activeCategory.id } }
-        .sortedWith(compareByDescending<Note> { it.isPinned }.thenByDescending { it.updatedAt })
+    val visible = notes.sortedWith(compareByDescending<Note> { it.isPinned }.thenByDescending { it.updatedAt })
     val colors = MaterialTheme.colorScheme
     Scaffold(floatingActionButton = {
         FloatingActionButton(onClick = { open(0) }, containerColor = colors.tertiaryContainer) {

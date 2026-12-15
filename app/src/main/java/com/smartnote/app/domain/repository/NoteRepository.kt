@@ -10,6 +10,7 @@ interface NoteRepository {
     fun getPinnedNotes(): Flow<List<Note>>
     fun getTrashedNotes(): Flow<List<Note>>
     fun searchNotes(query: String): Flow<List<Note>>
+    fun searchNotes(query: String, categoryId: Long?): Flow<List<Note>>
     fun getNotesByCategory(categoryId: Long): Flow<List<Note>>
     
     suspend fun insertNote(note: Note, categoryIds: List<Long> = emptyList()): Long

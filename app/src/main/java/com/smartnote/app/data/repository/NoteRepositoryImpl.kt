@@ -42,7 +42,15 @@ class NoteRepositoryImpl @Inject constructor(
     }
 
     override fun searchNotes(query: String): Flow<List<Note>> {
-        return noteDao.searchNotesWithDetails(query).map { entities ->
+        return searchNotes(query, null)
+    }
+
+    override fun searchNotes(query: String, categoryId: Long?): Flow<List<Note>> {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.isEmpty()) {
+            return if (categoryId == null) getAllActiveNotes() else getNotesByCategory(categoryId)
+        }
+        return noteDao.searchNotesWithDetails(normalizedQuery, categoryId).map { entities ->
             entities.map { it.toDomainModel() }
         }
     }
@@ -54,26 +62,15 @@ class NoteRepositoryImpl @Inject constructor(
     }
 
     override suspend fun insertNote(note: Note, categoryIds: List<Long>): Long {
-        val noteId = noteDao.insertNote(note.toEntity())
-        if (categoryIds.isNotEmpty()) {
-            categoryDao.clearCategoriesForNote(noteId)
-            categoryIds.forEach { categoryId ->
-                categoryDao.insertNoteCategoryCrossRef(
-                    NoteCategoryCrossRef(noteId = noteId, categoryId = categoryId)
-                )
-            }
-        }
-        return noteId
+        val timestamp = System.currentTimeMillis()
+        val entity = note.toEntity().copy(createdAt = if (note.createdAt == 0L) timestamp else note.createdAt, updatedAt = timestamp)
+        return noteDao.insertNoteWithCategories(entity, categoryIds)
     }
 
     override suspend fun updateNote(note: Note, categoryIds: List<Long>) {
-        noteDao.updateNote(note.toEntity())
-        categoryDao.clearCategoriesForNote(note.id)
-        categoryIds.forEach { categoryId ->
-            categoryDao.insertNoteCategoryCrossRef(
-                NoteCategoryCrossRef(noteId = note.id, categoryId = categoryId)
-            )
-        }
+        val timestamp = System.currentTimeMillis()
+        val entity = note.toEntity().copy(updatedAt = timestamp)
+        noteDao.updateNoteWithCategories(entity, categoryIds)
     }
 
     override suspend fun moveNoteToTrash(id: Long) {
