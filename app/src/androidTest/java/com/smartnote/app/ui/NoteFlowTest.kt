@@ -193,7 +193,8 @@ class NoteFlowTest {
 
     private fun waitForText(text: String) {
         compose.waitUntil(timeoutMillis = 10_000) {
-            compose.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText(text, substring = false) and !hasSetTextAction())
+                .fetchSemanticsNodes().isNotEmpty()
         }
     }
 }
