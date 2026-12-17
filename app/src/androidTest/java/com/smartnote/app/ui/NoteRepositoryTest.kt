@@ -84,14 +84,14 @@ class NoteRepositoryTest {
         val categoryId = database.categoryDao.insertCategory(
             com.smartnote.app.data.local.entity.CategoryEntity(0, "Học tập", "#6650a4", "ic_folder")
         )
-        val noteId = repository.insertNote(Note(title = "Bản ghi bí mật"), listOf(categoryId))
+        val noteId = repository.insertNote(Note(title = "Bản ghi bí mật", content = "Nội dung sao lưu"), listOf(categoryId))
         repository.moveNoteToTrash(noteId)
 
         try {
             backup.exportTo(uri, "mật khẩu sao lưu")
             assertTrue(!file.readBytes().decodeToString().contains("Bản ghi bí mật"))
             repository.deleteNotePermanently(noteId)
-            val newId = repository.insertNote(Note(title = "Ghi chú hiện tại"))
+            val newId = repository.insertNote(Note(title = "Ghi chú hiện tại", content = "Nội dung hiện tại"))
 
             try {
                 backup.restoreFrom(uri, "mật khẩu không đúng")

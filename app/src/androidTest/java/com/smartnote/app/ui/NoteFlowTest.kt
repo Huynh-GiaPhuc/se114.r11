@@ -1,10 +1,15 @@
 package com.smartnote.app.ui
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -13,9 +18,16 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.core.content.IntentCompat
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.Lifecycle
 import com.smartnote.app.MainActivity
+import com.smartnote.app.data.local.database.SmartNoteDatabase
+import java.io.DataInputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,6 +46,10 @@ class NoteFlowTest {
         compose.onNodeWithText("Ghim ghi chú").performScrollTo().performClick()
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForCard(title)
+        val database = compose.activity.getDatabasePath(SmartNoteDatabase.DATABASE_NAME)
+        val databaseHeader = ByteArray(16)
+        DataInputStream(database.inputStream()).use { it.readFully(databaseHeader) }
+        assertNotEquals("SQLite format 3\u0000", databaseHeader.decodeToString())
 
         val search = compose.onNodeWithContentDescription("Tìm ghi chú")
         search.performTextInput("Không khớp $title")
@@ -88,6 +104,19 @@ class NoteFlowTest {
         compose.onNodeWithText("Tiêu đề").performTextReplacement(edited)
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForText(edited)
+        Intents.init()
+        try {
+            Intents.intending(hasAction(Intent.ACTION_CHOOSER))
+                .respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+            compose.onNodeWithContentDescription("Chia sẻ").performClick()
+            val chooser = Intents.getIntents().single { it.action == Intent.ACTION_CHOOSER }
+            val shared = requireNotNull(IntentCompat.getParcelableExtra(chooser, Intent.EXTRA_INTENT, Intent::class.java))
+            assertEquals(Intent.ACTION_SEND, shared.action)
+            assertEquals("text/plain", shared.type)
+            assertEquals("$edited\n\nNội dung đậm", shared.getStringExtra(Intent.EXTRA_TEXT))
+        } finally {
+            Intents.release()
+        }
         compose.onNodeWithContentDescription("Quay lại").performClick()
         openMenu("Chế độ danh sách")
         waitForCard(edited)
@@ -97,7 +126,7 @@ class NoteFlowTest {
         openMenu("Danh mục")
         compose.onAllNodes(hasText("Xóa", substring = false) and hasClickAction())[0].performClick()
         compose.onNodeWithText("Xóa danh mục $category?").assertIsDisplayed()
-        compose.onNodeWithText("Xóa", substring = false).performClick()
+        compose.onNode(hasText("Xóa", substring = false) and hasAnyAncestor(isDialog())).performClick()
         waitForText("Chưa có danh mục")
         compose.onNodeWithText("Quay lại").performClick()
         waitForCard(edited)

@@ -18,7 +18,7 @@ jobs:
       - name: Install Android SDK
         run: bash .github/scripts/android-sdk.sh 2>&1 | tee sdk-install.log
         shell: bash
-      - run: bash gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :app:bundleRelease
+      - run: bash gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:bundleRelease
       - uses: actions/upload-artifact@v4
         if: always()
         with:
