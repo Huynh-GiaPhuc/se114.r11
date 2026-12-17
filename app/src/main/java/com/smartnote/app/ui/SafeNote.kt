@@ -610,6 +610,8 @@ private fun Settings(activity: MainActivity, theme: String, biometricAvailable: 
             })
             if (hasPin) TextButton(onClick = { activity.security.lockApp() }) { Text("Khóa ngay") }
             HorizontalDivider()
+            BackupSettings(activity)
+            HorizontalDivider()
             Text("Giới thiệu", style = MaterialTheme.typography.titleMedium)
             Text("SafeNote · Phiên bản 1.0")
             Text("Sổ ghi chú cá nhân có danh mục, tìm kiếm, ghim và khóa ứng dụng.")
@@ -644,6 +646,60 @@ private fun Settings(activity: MainActivity, theme: String, biometricAvailable: 
                         }
                     }
                 }) { Text("Lưu PIN") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun BackupSettings(activity: MainActivity) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val document by activity.backupDocument
+    Text("Sao lưu dữ liệu", style = MaterialTheme.typography.titleMedium)
+    OutlinedButton(enabled = !busy, onClick = { activity.pickBackup(false) }) { Text("Tạo bản sao lưu") }
+    OutlinedButton(enabled = !busy, onClick = { activity.pickBackup(true) }) { Text("Khôi phục từ tệp") }
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+    document?.let { (uri, restore) ->
+        var password by remember(uri) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { activity.backupDocument.value = null },
+            title = { Text(if (restore) "Khôi phục ghi chú" else "Mã hóa bản sao lưu") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (restore) "Thao tác này thay thế toàn bộ ghi chú và danh mục hiện tại, kể cả thùng rác."
+                        else "Đặt mật khẩu ít nhất 12 ký tự. Bạn cần mật khẩu này khi khôi phục.")
+                    OutlinedTextField(
+                        password, { password = it }, label = { Text("Mật khẩu bản sao lưu") },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { activity.backupDocument.value = null }) { Text("Hủy") }
+            },
+            confirmButton = {
+                TextButton(enabled = password.length >= 12, onClick = {
+                    val enteredPassword = password
+                    activity.backupDocument.value = null
+                    busy = true
+                    scope.launch {
+                        try {
+                            val failure = if (restore) "Không thể khôi phục. Hãy kiểm tra tệp và mật khẩu."
+                                else "Không thể ghi bản sao lưu"
+                            if (activity.perform(failure) {
+                                    if (restore) activity.backup.restoreFrom(uri, enteredPassword)
+                                    else activity.backup.exportTo(uri, enteredPassword)
+                                }) {
+                                activity.message(if (restore) "Đã khôi phục dữ liệu" else "Đã tạo bản sao lưu")
+                            }
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }) { Text(if (restore) "Thay thế dữ liệu" else "Lưu bản sao") }
             }
         )
     }

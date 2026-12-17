@@ -20,8 +20,10 @@ Chạy trên điện thoại và máy tính bảng, ở chế độ sáng và t�
 | Chia sẻ | Trình chọn Android nhận đúng tiêu đề và nội dung văn bản. |
 | PIN và sinh trắc học | PIN sai bị từ chối. Đổi PIN cần PIN hiện tại. Sau khi bật khóa, mở lại ứng dụng yêu cầu xác thực. Kiểm tra sinh trắc học trên thiết bị đã đăng ký. |
 | Cài đặt | Chế độ giao diện được duy trì sau khi khởi động lại. |
+| Sao lưu và khôi phục | Tạo ghi chú đã ghim và ghi chú trong thùng rác, gán danh mục rồi sao lưu. Sửa dữ liệu, nhập sai mật khẩu và kiểm tra dữ liệu hiện tại. Khôi phục với mật khẩu đúng và đối chiếu ghi chú, màu, danh mục, trạng thái ghim và thùng rác. Thử cả tệp bị cắt và tệp sai định dạng. |
+| Chạy nền | Bật PIN, mở ghi chú và chuyển sang ứng dụng khác. Màn hình ứng dụng gần đây không hiện nội dung. Khi quay lại SafeNote, ứng dụng yêu cầu mở khóa. |
 
-## Kết quả kiểm thử tự động
+## Kết quả kiểm thử đã ghi nhận trước khi thêm sao lưu
 
 - Kiểm thử định dạng Markdown đạt 1/1.
 - Luồng tạo, ghim, tìm kiếm, chuyển vào thùng rác và khôi phục đạt trên cả cấu hình điện thoại (1080 × 2400, 420 dpi) và máy tính bảng (1600 × 2560, 240 dpi) của máy ảo Android API 37.
@@ -34,3 +36,20 @@ Chạy `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRel
 Có thể chạy kiểm thử giao diện với lệnh `.\gradlew.bat :app:connectedDebugAndroidTest` khi máy ảo hoặc thiết bị đã kết nối.
 
 APK debug dùng để kiểm thử. APK và AAB release cần được ký bằng khóa phát hành của nhóm trước khi phân phối.
+
+Workflow **SafeNote Android** trên GitHub chạy unit test, lint, tạo APK/AAB và chạy instrumentation trên máy ảo Android API 34 với hai cấu hình màn hình. Tệp build và báo cáo test có trong phần Artifacts của lượt chạy.
+
+## Cơ sở dữ liệu và sao lưu
+
+| Bảng | Trường chính và quan hệ |
+| --- | --- |
+| `notes` | `id`, tiêu đề, nội dung Markdown, màu, trạng thái ghim/khóa/thùng rác và các mốc thời gian. |
+| `categories` | `id`, tên, mã màu và tên biểu tượng. |
+| `note_category_cross_ref` | Khóa chính ghép `noteId` và `categoryId`, tạo quan hệ nhiều-nhiều. Xóa ghi chú hoặc danh mục sẽ xóa các liên kết tương ứng. |
+| `note_attachments` | `id`, `noteId`, đường dẫn, loại và thời điểm tạo. Xóa ghi chú sẽ xóa bản ghi đính kèm. |
+
+SafeNote là ứng dụng cục bộ một người dùng. Room quản lý schema phiên bản 2 và SQLCipher mã hóa cơ sở dữ liệu. Android Keystore bảo vệ khóa dùng cho kho tùy chọn mã hóa chứa thông tin khóa ứng dụng và mật khẩu cơ sở dữ liệu.
+
+Trong **Cài đặt → Sao lưu dữ liệu**, người dùng chọn tệp bằng trình quản lý tài liệu Android. SafeNote tạo tệp `.safenote` với AES-256-GCM và khóa dẫn xuất từ mật khẩu qua PBKDF2-HMAC-SHA256. Tệp lưu các bảng ở trên, gồm metadata của đính kèm. Dữ liệu tệp đính kèm trên bộ nhớ, tùy chọn giao diện và thông tin xác thực ứng dụng nằm ngoài bản sao lưu. Phần dữ liệu giới hạn 16 MiB.
+
+Khôi phục kiểm tra mật khẩu và tính toàn vẹn trước khi mở giao dịch thay thế dữ liệu. Nếu giao dịch thất bại, Room hủy toàn bộ thay đổi.

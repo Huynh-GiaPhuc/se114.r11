@@ -8,7 +8,7 @@
 
     <application
         android:name="com.smartnote.app.SmartNoteApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@drawable/ic_safenote"
         android:label="SafeNote"
         android:supportsRtl="true"

@@ -1,18 +1,22 @@
 package com.smartnote.app.ui
 
 import android.content.Context
+import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.smartnote.app.data.local.database.SmartNoteDatabase
+import com.smartnote.app.data.local.database.NoteBackup
 import com.smartnote.app.data.repository.NoteRepositoryImpl
-import com.smartnote.app.domain.model.Category
 import com.smartnote.app.domain.model.Note
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import java.io.File
+import javax.crypto.AEADBadTagException
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,5 +72,42 @@ class NoteRepositoryTest {
 
         repository.deleteNotePermanently(noteId)
         assertTrue(repository.getAllActiveNotes().first().none { it.id == noteId })
+    }
+
+    @Test
+    fun backupRestoresTrashAndCategoriesAndRejectsWrongPassword() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File.createTempFile("safenote", ".safenote", context.cacheDir)
+        val uri = Uri.fromFile(file)
+        val backup = NoteBackup(context, database)
+        val repository = NoteRepositoryImpl(database.noteDao, database.categoryDao, database.attachmentDao)
+        val categoryId = database.categoryDao.insertCategory(
+            com.smartnote.app.data.local.entity.CategoryEntity(0, "Học tập", "#6650a4", "ic_folder")
+        )
+        val noteId = repository.insertNote(Note(title = "Bản ghi bí mật"), listOf(categoryId))
+        repository.moveNoteToTrash(noteId)
+
+        try {
+            backup.exportTo(uri, "mật khẩu sao lưu")
+            assertTrue(!file.readBytes().decodeToString().contains("Bản ghi bí mật"))
+            repository.deleteNotePermanently(noteId)
+            val newId = repository.insertNote(Note(title = "Ghi chú hiện tại"))
+
+            try {
+                backup.restoreFrom(uri, "mật khẩu không đúng")
+                fail("Restore accepted an incorrect password")
+            } catch (_: AEADBadTagException) {
+                assertEquals("Ghi chú hiện tại", repository.getNoteById(newId).first()?.title)
+            }
+
+            backup.restoreFrom(uri, "mật khẩu sao lưu")
+            assertTrue(repository.getAllActiveNotes().first().isEmpty())
+            val restored = repository.getTrashedNotes().first().single()
+            assertEquals(noteId, restored.id)
+            assertEquals("Bản ghi bí mật", restored.title)
+            assertEquals(listOf(categoryId), restored.categories.map { it.id })
+        } finally {
+            file.delete()
+        }
     }
 }
