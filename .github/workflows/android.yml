@@ -15,8 +15,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Install Android SDK
+        run: bash .github/scripts/android-sdk.sh 2>&1 | tee sdk-install.log
+        shell: bash
       - run: bash gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease :app:bundleRelease
       - uses: actions/upload-artifact@v4
         if: always()
@@ -26,6 +27,7 @@ jobs:
             app/build/outputs/apk/
             app/build/outputs/bundle/
             app/build/reports/
+            sdk-install.log
 
   emulator:
     runs-on: ubuntu-latest
@@ -46,13 +48,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK and emulator
+        shell: bash
+        run: bash .github/scripts/android-sdk.sh emulator platform-tools 'system-images;android-34;google_apis;x86_64' 2>&1 | tee sdk-install.log
       - name: Run Android instrumentation tests
         shell: bash
         run: |
           image='system-images;android-34;google_apis;x86_64'
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' emulator platform-tools "$image"
-          echo no | avdmanager create avd --name SafeNote --package "$image"
+          sdk_manager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/avdmanager' -type f | head -n 1)"
+          echo no | JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}" "$sdk_manager" create avd --name SafeNote --package "$image"
           sudo setfacl -m "u:$USER:rw" /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd SafeNote -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
           trap 'adb emu kill || true' EXIT
@@ -68,5 +72,6 @@ jobs:
           name: safenote-${{ matrix.device }}-tests
           path: |
             emulator.log
+            sdk-install.log
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
