@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -26,6 +27,8 @@ import androidx.lifecycle.Lifecycle
 import com.smartnote.app.MainActivity
 import com.smartnote.app.data.local.database.SmartNoteDatabase
 import java.io.DataInputStream
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Rule
@@ -104,6 +107,9 @@ class NoteFlowTest {
         compose.onNodeWithText("Tiêu đề").performTextReplacement(edited)
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForText(edited)
+        val saved = runBlocking { compose.activity.notes.searchNotes(edited).first().single() }
+        assertEquals("#FFD6E7", saved.colorHex)
+        assertEquals(listOf(category), saved.categories.map { it.name })
         Intents.init()
         try {
             Intents.intending(hasAction(Intent.ACTION_CHOOSER))
@@ -124,8 +130,13 @@ class NoteFlowTest {
         waitForCard(edited)
 
         openMenu("Danh mục")
-        compose.onAllNodes(hasText("Xóa", substring = false) and hasClickAction())[0].performClick()
-        compose.onNodeWithText("Xóa danh mục $category?").assertIsDisplayed()
+        val renamed = "$category đã đổi tên"
+        compose.onNodeWithText("Sửa", substring = false).performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement(renamed)
+        compose.onNodeWithText("Lưu", substring = false).performClick()
+        waitForText(renamed)
+        compose.onNodeWithText("Xóa", substring = false).performClick()
+        compose.onNodeWithText("Xóa danh mục $renamed?").assertIsDisplayed()
         compose.onNode(hasText("Xóa", substring = false) and hasAnyAncestor(isDialog())).performClick()
         waitForText("Chưa có danh mục")
         compose.onNodeWithText("Quay lại").performClick()
@@ -170,7 +181,8 @@ class NoteFlowTest {
 
     private fun openMenu(item: String) {
         compose.onNodeWithContentDescription("Menu").performClick()
-        compose.onNodeWithText(item, substring = false).performClick()
+        compose.onNode(hasText(item, substring = false) and hasClickAction() and hasAnyAncestor(isPopup()))
+            .performClick()
     }
 
     private fun waitForCard(title: String) {
