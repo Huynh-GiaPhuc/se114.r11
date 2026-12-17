@@ -31,6 +31,8 @@ Chạy trên điện thoại và máy tính bảng, ở chế độ sáng và t�
 
 ## Đóng gói
 
+Mở thư mục gốc dự án trong Android Studio rồi chạy **File → Sync Project with Gradle Files**. Gradle dùng JDK 17 theo cấu hình trong `gradle/gradle-daemon-jvm.properties`. Nếu Android Studio vẫn báo **Incompatible Gradle JVM version**, chọn **Change Gradle JDK configuration → JDK 17**. Nếu danh sách chưa có JDK 17, chọn **Download JDK…** và tải phiên bản 17.
+
 Chạy `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:bundleRelease` từ thư mục gốc với JDK 17 và Android SDK 35.
 
 Có thể chạy kiểm thử giao diện với lệnh `.\gradlew.bat :app:connectedDebugAndroidTest` khi máy ảo hoặc thiết bị đã kết nối.
