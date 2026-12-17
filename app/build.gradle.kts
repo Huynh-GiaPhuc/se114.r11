@@ -67,6 +67,8 @@ dependencies {
 
     // Security, SQLCipher & Biometric
     implementation(libs.androidx.security.crypto)
+    // Security Crypto's Tink classes reference these annotations during R8 analysis.
+    releaseImplementation(libs.error.prone.annotations)
     implementation(libs.androidx.biometric)
     implementation(libs.sqlcipher)
     implementation(libs.sqlite.ktx)
