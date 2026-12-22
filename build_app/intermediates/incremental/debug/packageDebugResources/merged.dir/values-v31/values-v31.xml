@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <style name="Theme.SafeNote.Starting" parent="Theme.SafeNote">
-        <item name="android:windowSplashScreenBackground">#43337C</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_safenote</item>
-    </style>
-</resources>
