@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -53,8 +54,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-private val noteColors = listOf("#FFF59D", "#FFD6E7", "#D1E8FF", "#CDEED9", "#E6DAFF")
-private val colorNames = listOf("Vàng", "Hồng", "Xanh dương", "Xanh lá", "Tím")
+private val noteColors = listOf(
+    "#FFF59D", // Vàng
+    "#FFD6E7", // Hồng
+    "#D1E8FF", // Xanh dương
+    "#CDEED9", // Xanh lá
+    "#E6DAFF", // Tím
+    "#FFE0B2", // Cam
+    "#B2DFDB", // Xanh ngọc
+    "#ECEFF1", // Xám
+    "#FFCDD2"  // Đỏ nhạt
+)
+private val colorNames = listOf(
+    "Vàng",
+    "Hồng",
+    "Xanh dương",
+    "Xanh lá",
+    "Tím",
+    "Cam",
+    "Xanh ngọc",
+    "Xám",
+    "Đỏ nhạt"
+)
 
 @Composable
 fun SafeNote(activity: MainActivity) {
@@ -277,7 +298,18 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
                                     style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             if (note.isPinned) Text("Đã ghim", style = MaterialTheme.typography.labelMedium)
-                            if (note.content.isNotBlank()) Text(formatNote(note.content), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            if (note.content.isNotBlank()) {
+                                val progress = remember(note.content) { calculateChecklistProgress(note.content) }
+                                if (progress.total > 0) {
+                                    LinearProgressIndicator(
+                                        progress = { progress.percentage },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                                        color = colors.primary,
+                                        trackColor = colors.surfaceVariant
+                                    )
+                                }
+                                Text(formatNote(note.content), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            }
                             if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name },
                                 style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
@@ -350,6 +382,22 @@ private fun NoteDetails(activity: MainActivity, note: Note, back: () -> Unit, ed
             Spacer(Modifier.height(16.dp))
             HorizontalDivider(color = colors.outline)
             Spacer(Modifier.height(8.dp))
+            val progress = remember(note.content) { calculateChecklistProgress(note.content) }
+            if (progress.total > 0) {
+                LinearProgressIndicator(
+                    progress = { progress.percentage },
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                    color = colors.primary,
+                    trackColor = colors.surfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Đã hoàn thành ${progress.completed}/${progress.total} (${(progress.percentage * 100).toInt()}%)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.tertiary
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             Text(formatNote(note.content), style = MaterialTheme.typography.bodyLarge)
         }
     }
@@ -361,8 +409,10 @@ private fun MainActivity.shareNote(title: String, content: String) {
     startActivity(Intent.createChooser(intent, "Chia sẻ ghi chú"))
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Editor(activity: MainActivity, note: Note, categories: List<Category>, back: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     var title by rememberSaveable(note.id) { mutableStateOf(note.title) }
     var body by rememberSaveable(note.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(note.content)) }
     var color by rememberSaveable(note.id) { mutableStateOf(note.colorHex) }
@@ -397,25 +447,108 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     }) {
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Tiêu đề") }, singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Đậm" to "**", "Nghiêng" to "_", "Mã" to "`").forEach { (label, mark) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val formattingOptions = listOf(
+                    Triple("Đậm", "**", "**"),
+                    Triple("Nghiêng", "_", "_"),
+                    Triple("Gạch chân", "<u>", "</u>"),
+                    Triple("Gạch ngang", "~~", "~~"),
+                    Triple("Mã", "`", "`"),
+                    Triple("Đầu dòng", "- ", ""),
+                    Triple("Số", "1. ", ""),
+                    Triple("Checklist", "- [ ] ", "")
+                )
+                formattingOptions.forEach { (label, prefix, suffix) ->
+                    val isBlock = suffix.isEmpty()
                     OutlinedButton(onClick = {
                         val start = body.selection.min
                         val end = body.selection.max
-                        val text = body.text.replaceRange(start, end, mark + body.text.substring(start, end) + mark)
-                        body = TextFieldValue(text, TextRange(if (start == end) start + mark.length else end + mark.length * 2))
+                        val text = body.text
+                        if (isBlock) {
+                            val lineStart = text.lastIndexOf('\n', maxOf(0, start - 1)).let { if (it == -1) 0 else it + 1 }
+                            val newText = text.substring(0, lineStart) + prefix + text.substring(lineStart)
+                            body = TextFieldValue(newText, TextRange(start + prefix.length))
+                        } else {
+                            val selectedText = text.substring(start, end)
+                            val newText = text.replaceRange(start, end, prefix + selectedText + suffix)
+                            val newCursor = if (start == end) start + prefix.length else end + prefix.length + suffix.length
+                            body = TextFieldValue(newText, TextRange(newCursor))
+                        }
                     }) { Text(label) }
                 }
             }
-            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Nội dung Markdown") }, minLines = 5)
+            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Nội dung ghi chú") }, minLines = 5)
             if (body.text.isNotBlank()) {
                 Text("Xem trước", style = MaterialTheme.typography.labelLarge)
+                val progress = remember(body.text) { calculateChecklistProgress(body.text) }
+                if (progress.total > 0) {
+                    LinearProgressIndicator(
+                        progress = { progress.percentage },
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                        color = colors.primary,
+                        trackColor = colors.surfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Đã hoàn thành ${progress.completed}/${progress.total} (${(progress.percentage * 100).toInt()}%)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.tertiary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
                 Text(formatNote(body.text))
             }
             Text("Màu ghi chú", style = MaterialTheme.typography.titleSmall)
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(noteColors.size) { index ->
-                    FilterChip(color == noteColors[index], { color = noteColors[index] }, label = { Text(colorNames[index]) })
+            var colorExpanded by remember { mutableStateOf(false) }
+            val currentColorName = colorNames.getOrNull(noteColors.indexOf(color)) ?: "Vàng"
+            ExposedDropdownMenuBox(
+                expanded = colorExpanded,
+                onExpandedChange = { colorExpanded = it },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = currentColorName,
+                    onValueChange = {},
+                    readOnly = true,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = colorExpanded) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth(),
+                    leadingIcon = {
+                        val parsedColor = runCatching { Color(AndroidColor.parseColor(color)) }.getOrDefault(Color.Yellow)
+                        Box(
+                            Modifier
+                                .size(24.dp)
+                                .background(parsedColor, CircleShape)
+                        )
+                    }
+                )
+                ExposedDropdownMenu(
+                    expanded = colorExpanded,
+                    onDismissRequest = { colorExpanded = false }
+                ) {
+                    noteColors.indices.forEach { index ->
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    val itemColor = runCatching { Color(AndroidColor.parseColor(noteColors[index])) }.getOrDefault(Color.Yellow)
+                                    Box(
+                                        Modifier
+                                            .size(20.dp)
+                                            .background(itemColor, CircleShape)
+                                    )
+                                    Text(colorNames[index])
+                                }
+                            },
+                            onClick = {
+                                color = noteColors[index]
+                                colorExpanded = false
+                            }
+                        )
+                    }
                 }
             }
             Text("Danh mục", style = MaterialTheme.typography.titleSmall)
@@ -445,24 +578,95 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     }
 }
 
+internal data class ChecklistProgress(val total: Int, val completed: Int) {
+    val percentage: Float get() = if (total > 0) completed.toFloat() / total else 0f
+}
+
+internal fun calculateChecklistProgress(text: String): ChecklistProgress {
+    var total = 0
+    var completed = 0
+    text.lineSequence().forEach { line ->
+        val trimmed = line.trimStart()
+        if (trimmed.startsWith("- [ ] ")) {
+            total++
+        } else if (trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ")) {
+            total++
+            completed++
+        }
+    }
+    return ChecklistProgress(total, completed)
+}
+
 internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
-        val pattern = Regex("""\*\*([^\r\n]+?)\*\*|(?<![\p{L}\p{N}_])_([^_\r\n]+)_(?![\p{L}\p{N}_])|`([^`\r\n]+)`""")
-        var offset = 0
-        for (match in pattern.findAll(text)) {
-            append(text.substring(offset, match.range.first))
-            val style = when {
-                match.groups[1] != null -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                match.groups[2] != null -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
-                else -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+        val lines = text.split("\n")
+        lines.forEachIndexed { lineIndex, line ->
+            if (lineIndex > 0) append("\n")
+            val trimmed = line.trimStart()
+            val indent = line.takeWhile { it.isWhitespace() }
+            append(indent)
+            
+            val contentLine = when {
+                trimmed.startsWith("- [ ] ") -> {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.Gray))
+                    append("☐ ")
+                    pop()
+                    trimmed.removePrefix("- [ ] ")
+                }
+                trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ") -> {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.Green, textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough))
+                    append("☑ ")
+                    val content = trimmed.removePrefix("- [x] ").removePrefix("- [X] ")
+                    pushStyle(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough))
+                    appendInlineFormatting(content)
+                    pop()
+                    pop()
+                    null
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.Gray))
+                    append("• ")
+                    pop()
+                    trimmed.removePrefix("- ").removePrefix("* ")
+                }
+                trimmed.matches(Regex("""^\d+\.\s+.*""")) -> {
+                    val match = Regex("""^(\d+\.\s+)""").find(trimmed)
+                    if (match != null) {
+                        pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+                        append(match.value)
+                        pop()
+                        trimmed.removePrefix(match.value)
+                    } else {
+                        trimmed
+                    }
+                }
+                else -> trimmed
             }
-            pushStyle(style)
-            append(match.groupValues.drop(1).first { it.isNotEmpty() })
-            pop()
-            offset = match.range.last + 1
+            if (contentLine != null) {
+                appendInlineFormatting(contentLine)
+            }
         }
-        append(text.substring(offset))
     }
+
+private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineFormatting(text: String) {
+    val pattern = Regex("""\*\*([^\r\n]+?)\*\*|(?<![\p{L}\p{N}_])_([^_\r\n]+)_(?![\p{L}\p{N}_])|<u>([^\r\n]+?)<\/u>|~~([^\r\n]+?)~~|`([^`\r\n]+)`""")
+    var offset = 0
+    for (match in pattern.findAll(text)) {
+        append(text.substring(offset, match.range.first))
+        val style = when {
+            match.groups[1] != null -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            match.groups[2] != null -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            match.groups[3] != null -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+            match.groups[4] != null -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+            else -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+        }
+        pushStyle(style)
+        append(match.groupValues.drop(1).first { it.isNotEmpty() })
+        pop()
+        offset = match.range.last + 1
+    }
+    append(text.substring(offset))
+}
 
 private fun MainActivity.message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 

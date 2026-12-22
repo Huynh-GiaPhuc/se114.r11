@@ -9,6 +9,7 @@ plugins {
 android {
     namespace = "com.smartnote.app"
     compileSdk = 35
+    layout.buildDirectory.set(file("$rootDir/build_app"))
 
     defaultConfig {
         applicationId = "com.smartnote.app"
