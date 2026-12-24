@@ -44,6 +44,8 @@ import androidx.core.view.WindowCompat
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import androidx.navigation.NavType
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.smartnote.app.domain.model.Category
 import com.smartnote.app.domain.model.Note
 import com.smartnote.app.MainActivity
@@ -327,6 +329,7 @@ private fun NoteIcon(id: Int, description: String) {
 
 @Composable
 private fun NoteDetails(activity: MainActivity, note: Note, back: () -> Unit, edit: () -> Unit) {
+    val photos by remember(note.id) { activity.notes.observePhotos(note.id) }.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var confirmTrash by remember { mutableStateOf(false) }
@@ -399,6 +402,9 @@ private fun NoteDetails(activity: MainActivity, note: Note, back: () -> Unit, ed
                 Spacer(Modifier.height(8.dp))
             }
             Text(formatNote(note.content), style = MaterialTheme.typography.bodyLarge)
+            photos.forEach { (id, jpeg) ->
+                key(id) { NotePhotoPreview(jpeg) }
+            }
         }
     }
 }
@@ -413,6 +419,9 @@ private fun MainActivity.shareNote(title: String, content: String) {
 @Composable
 private fun Editor(activity: MainActivity, note: Note, categories: List<Category>, back: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val draftPhotos = viewModel { NotePhotoDraft() }
+    val savedPhotos by remember(note.id) { activity.notes.observePhotos(note.id) }.collectAsState(emptyList())
+    var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var title by rememberSaveable(note.id) { mutableStateOf(note.title) }
     var body by rememberSaveable(note.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(note.content)) }
     var color by rememberSaveable(note.id) { mutableStateOf(note.colorHex) }
@@ -422,18 +431,46 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     var discard by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val dirty = title != note.title || body.text != note.content || color != note.colorHex ||
-        pinned != note.isPinned || selected.toSet() != note.categories.map { it.id }.toSet()
+        pinned != note.isPinned || selected.toSet() != note.categories.map { it.id }.toSet() ||
+        draftPhotos.newPhotos.isNotEmpty() || draftPhotos.removed.isNotEmpty()
+    val pickedPhoto by activity.pickedNotePhoto
+    LaunchedEffect(pickedPhoto) {
+        val uri = pickedPhoto ?: return@LaunchedEffect
+        busy = true
+        try {
+            draftPhotos.newPhotos.add(importNotePhoto(activity, uri))
+            activity.pickedNotePhoto.value = null
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: Exception) {
+            activity.pickedNotePhoto.value = null
+            activity.message("Không đọc được ảnh đã chọn")
+        } finally {
+            busy = false
+        }
+    }
+    if (cameraOpen) {
+        NoteCamera(activity, onClose = { cameraOpen = false }) {
+            draftPhotos.newPhotos.add(it)
+            cameraOpen = false
+        }
+        return
+    }
     val leave: () -> Unit = { if (!busy) { if (dirty) discard = true else back() } }
     BackHandler(onBack = leave)
     if (discard) Confirmation("Bỏ thay đổi?", "Bỏ thay đổi", { discard = false }, back)
     Screen(if (note.id == 0L) "Ghi chú mới" else "Ghi chú", leave, actions = {
-        TextButton(enabled = !busy && (title.isNotBlank() || body.text.isNotBlank()), onClick = {
+        TextButton(enabled = !busy && (title.isNotBlank() || body.text.isNotBlank() ||
+            draftPhotos.newPhotos.isNotEmpty() || savedPhotos.any { it.first !in draftPhotos.removed }), onClick = {
             busy = true
             scope.launch(Dispatchers.Main.immediate) {
                 try {
                     val draft = note.copy(title = title.trim(), content = body.text, colorHex = color, isPinned = pinned, updatedAt = System.currentTimeMillis())
                     val ids = selected.filter { id -> categories.any { it.id == id } }
-                    if (note.id == 0L) activity.notes.insertNote(draft, ids) else activity.notes.updateNote(draft, ids)
+                    activity.notes.saveWithPhotos(
+                        draft.copy(createdAt = draft.createdAt.takeIf { it != 0L } ?: draft.updatedAt),
+                        ids, draftPhotos.newPhotos.toList(), draftPhotos.removed.toList()
+                    )
                     back()
                 } catch (error: CancellationException) {
                     throw error
@@ -559,6 +596,27 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                 }, label = { Text(category.name) })
             }
             FilterChip(pinned, { pinned = !pinned }, label = { Text("Ghim ghi chú") })
+            val visiblePhotos = savedPhotos.filter { it.first !in draftPhotos.removed }
+            OutlinedButton(
+                enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
+                onClick = { cameraOpen = true }
+            ) { Text("Chụp ảnh đính kèm") }
+            OutlinedButton(
+                enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
+                onClick = activity::pickNotePhoto
+            ) { Text("Chọn ảnh đính kèm") }
+            visiblePhotos.forEach { (id, jpeg) ->
+                key(id) {
+                    NotePhotoPreview(jpeg)
+                    TextButton(enabled = !busy, onClick = { draftPhotos.removed.add(id) }) { Text("Gỡ ảnh") }
+                }
+            }
+            draftPhotos.newPhotos.forEach { jpeg ->
+                key(jpeg) {
+                    NotePhotoPreview(jpeg)
+                    TextButton(enabled = !busy, onClick = { draftPhotos.newPhotos.remove(jpeg) }) { Text("Gỡ ảnh") }
+                }
+            }
             if (title.isNotBlank() || body.text.isNotBlank()) TextButton(onClick = {
                 val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, listOf(title, formatNote(body.text).text).filter { it.isNotBlank() }.joinToString("\n\n"))
@@ -595,6 +653,11 @@ internal fun calculateChecklistProgress(text: String): ChecklistProgress {
         }
     }
     return ChecklistProgress(total, completed)
+}
+
+internal class NotePhotoDraft : ViewModel() {
+    val newPhotos = mutableStateListOf<ByteArray>()
+    val removed = mutableStateListOf<Long>()
 }
 
 internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString =

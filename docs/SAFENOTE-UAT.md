@@ -31,6 +31,10 @@ Chạy trên điện thoại và máy tính bảng, ở chế độ sáng và t�
 
 ## Đóng gói
 
+Chạy `.\gradlew.bat :app:assembleDemo` để tạo APK **SafeNote Demo** cho điện thoại. Bản demo dùng vùng dữ liệu riêng và cho phép chiếu màn hình bằng scrcpy. Trong ghi chú, chọn **Chụp ảnh đính kèm → Chụp ảnh → Bộ lọc → Chèn ảnh → Lưu**. Thử mở lại ghi chú, gỡ ảnh, sao lưu và khôi phục ảnh.
+
+Để dùng hai app trong cùng buổi demo, chụp và lọc ảnh trong **CameraX Demo**, bấm **Lưu ảnh**, rồi mở ghi chú trong SafeNote và chọn **Chọn ảnh đính kèm** để lấy ảnh từ thư viện.
+
 Mở thư mục gốc dự án trong Android Studio rồi chạy **File → Sync Project with Gradle Files**. Gradle dùng JDK 17 theo cấu hình trong `gradle/gradle-daemon-jvm.properties`. Nếu Android Studio vẫn báo **Incompatible Gradle JVM version**, chọn **Change Gradle JDK configuration → JDK 17**. Nếu danh sách chưa có JDK 17, chọn **Download JDK…** và tải phiên bản 17.
 
 Chạy `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:bundleRelease` từ thư mục gốc với JDK 17 và Android SDK 35.
@@ -50,8 +54,8 @@ Workflow **SafeNote Android** trên GitHub chạy unit test, lint, tạo APK/AAB
 | `note_category_cross_ref` | Khóa chính ghép `noteId` và `categoryId`, tạo quan hệ nhiều-nhiều. Xóa ghi chú hoặc danh mục sẽ xóa các liên kết tương ứng. |
 | `note_attachments` | `id`, `noteId`, đường dẫn, loại và thời điểm tạo. Xóa ghi chú sẽ xóa bản ghi đính kèm. |
 
-SafeNote là ứng dụng cục bộ một người dùng. Room quản lý schema phiên bản 2 và SQLCipher mã hóa cơ sở dữ liệu. Android Keystore bảo vệ khóa dùng cho kho tùy chọn mã hóa chứa thông tin khóa ứng dụng và mật khẩu cơ sở dữ liệu.
+SafeNote là ứng dụng cục bộ một người dùng. Room quản lý schema phiên bản 3 và SQLCipher mã hóa cơ sở dữ liệu. Bảng `note_photos` lưu ảnh JPEG theo khóa ngoại đến ghi chú và tự xóa khi ghi chú bị xóa vĩnh viễn. Android Keystore bảo vệ khóa dùng cho kho tùy chọn mã hóa chứa thông tin khóa ứng dụng và mật khẩu cơ sở dữ liệu.
 
-Trong **Cài đặt → Sao lưu dữ liệu**, người dùng chọn tệp bằng trình quản lý tài liệu Android. SafeNote tạo tệp `.safenote` với AES-256-GCM và khóa dẫn xuất từ mật khẩu qua PBKDF2-HMAC-SHA256. Tệp lưu các bảng ở trên, gồm metadata của đính kèm. Dữ liệu tệp đính kèm trên bộ nhớ, tùy chọn giao diện và thông tin xác thực ứng dụng nằm ngoài bản sao lưu. Phần dữ liệu giới hạn 16 MiB.
+Trong **Cài đặt → Sao lưu dữ liệu**, người dùng chọn tệp bằng trình quản lý tài liệu Android. SafeNote tạo tệp `.safenote` với AES-256-GCM và khóa dẫn xuất từ mật khẩu qua PBKDF2-HMAC-SHA256. Tệp lưu các bảng ở trên và ảnh chụp trong ghi chú. Dữ liệu tệp đính kèm cũ trên bộ nhớ, tùy chọn giao diện và thông tin xác thực ứng dụng nằm ngoài bản sao lưu. Phần dữ liệu giới hạn 16 MiB.
 
 Khôi phục kiểm tra mật khẩu và tính toàn vẹn trước khi mở giao dịch thay thế dữ liệu. Nếu giao dịch thất bại, Room hủy toàn bộ thay đổi.

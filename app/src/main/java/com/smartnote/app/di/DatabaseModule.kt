@@ -36,6 +36,7 @@ object DatabaseModule {
             SmartNoteDatabase.DATABASE_NAME
         )
             .openHelperFactory(factory)
+            .addMigrations(SmartNoteDatabase.MIGRATION_2_3)
             .fallbackToDestructiveMigration()
             .build()
     }

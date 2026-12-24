@@ -10,10 +10,30 @@ import androidx.room.Update
 import com.smartnote.app.data.local.entity.NoteCategoryCrossRef
 import com.smartnote.app.data.local.entity.NoteEntity
 import com.smartnote.app.data.local.entity.NoteWithDetails
+import com.smartnote.app.data.local.entity.NotePhoto
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface NoteDao {
+    @Query("SELECT * FROM note_photos WHERE noteId = :noteId ORDER BY id")
+    fun observePhotos(noteId: Long): Flow<List<NotePhoto>>
+
+    @Insert
+    suspend fun insertPhotos(photos: List<NotePhoto>)
+
+    @Query("DELETE FROM note_photos WHERE noteId = :noteId AND id IN (:ids)")
+    suspend fun removePhotos(noteId: Long, ids: List<Long>)
+
+    @Transaction
+    suspend fun saveWithPhotos(note: NoteEntity, categoryIds: List<Long>, photos: List<ByteArray>, removed: List<Long>): Long {
+        val id = if (note.id == 0L) insertNoteWithCategories(note, categoryIds) else {
+            updateNoteWithCategories(note, categoryIds)
+            note.id
+        }
+        if (removed.isNotEmpty()) removePhotos(id, removed)
+        if (photos.isNotEmpty()) insertPhotos(photos.map { NotePhoto(noteId = id, jpeg = it) })
+        return id
+    }
     @Transaction
     @Query("SELECT * FROM notes WHERE isTrashed = 0 ORDER BY isPinned DESC, updatedAt DESC")
     fun getAllActiveNotesWithDetails(): Flow<List<NoteWithDetails>>

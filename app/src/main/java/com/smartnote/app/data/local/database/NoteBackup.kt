@@ -3,6 +3,7 @@ package com.smartnote.app.data.local.database
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.util.Base64
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -36,6 +37,7 @@ class NoteBackup @Inject constructor(
                                         Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
                                         Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index)
                                         Cursor.FIELD_TYPE_STRING -> cursor.getString(index)
+                                        Cursor.FIELD_TYPE_BLOB -> Base64.encodeToString(cursor.getBlob(index), Base64.NO_WRAP)
                                         else -> error("Unsupported column type")
                                     })
                                 }
@@ -80,14 +82,17 @@ class NoteBackup @Inject constructor(
             val db = database.openHelper.writableDatabase
             for (table in tables.keys.reversed()) db.execSQL("DELETE FROM $table")
             for ((table, columns) in tables) {
-                val rows = snapshot.getJSONArray(table)
+                val rows = if (table == "note_photos" && !snapshot.has(table)) JSONArray() else snapshot.getJSONArray(table)
                 val placeholders = columns.joinToString { "?" }
                 val statement = "INSERT INTO $table (${columns.joinToString()}) VALUES ($placeholders)"
                 for (index in 0 until rows.length()) {
                     val row = rows.getJSONArray(index)
                     require(row.length() == columns.size)
                     val args = Array<Any?>(columns.size) { column ->
-                        when (val value = row.get(column)) {
+                        val value = row.get(column)
+                        if (table == "note_photos" && columns[column] == "jpeg") {
+                            Base64.decode(row.getString(column), Base64.NO_WRAP)
+                        } else when (value) {
                             JSONObject.NULL -> null
                             is String, is Int, is Long -> value
                             else -> error("Invalid backup column")
@@ -121,7 +126,8 @@ class NoteBackup @Inject constructor(
                 "isTrashed", "trashedAt", "createdAt", "updatedAt"),
             "categories" to listOf("id", "name", "colorHex", "iconName"),
             "note_category_cross_ref" to listOf("noteId", "categoryId"),
-            "note_attachments" to listOf("id", "noteId", "filePath", "fileType", "createdAt")
+            "note_attachments" to listOf("id", "noteId", "filePath", "fileType", "createdAt"),
+            "note_photos" to listOf("id", "noteId", "jpeg")
         )
     }
 }

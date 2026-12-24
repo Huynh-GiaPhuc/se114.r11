@@ -75,7 +75,7 @@ class NoteRepositoryTest {
     }
 
     @Test
-    fun backupRestoresTrashAndCategoriesAndRejectsWrongPassword() = runBlocking {
+    fun backupRestoresTrashCategoriesAndPhotoAndRejectsWrongPassword() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val file = File.createTempFile("safenote", ".safenote", context.cacheDir)
         val uri = Uri.fromFile(file)
@@ -84,7 +84,12 @@ class NoteRepositoryTest {
         val categoryId = database.categoryDao.insertCategory(
             com.smartnote.app.data.local.entity.CategoryEntity(0, "Học tập", "#6650a4", "ic_folder")
         )
-        val noteId = repository.insertNote(Note(title = "Bản ghi bí mật", content = "Nội dung sao lưu"), listOf(categoryId))
+        val photo = byteArrayOf(-1, -40, -1, -39)
+        repository.saveWithPhotos(
+            Note(title = "Bản ghi bí mật", content = "Nội dung sao lưu"),
+            listOf(categoryId), listOf(photo), emptyList()
+        )
+        val noteId = repository.getAllActiveNotes().first().single().id
         repository.moveNoteToTrash(noteId)
 
         try {
@@ -106,6 +111,10 @@ class NoteRepositoryTest {
             assertEquals(noteId, restored.id)
             assertEquals("Bản ghi bí mật", restored.title)
             assertEquals(listOf(categoryId), restored.categories.map { it.id })
+            val restoredPhoto = repository.observePhotos(noteId).first().single()
+            assertTrue(restoredPhoto.second.contentEquals(photo))
+            repository.saveWithPhotos(restored, listOf(categoryId), emptyList(), listOf(restoredPhoto.first))
+            assertTrue(repository.observePhotos(noteId).first().isEmpty())
         } finally {
             file.delete()
         }

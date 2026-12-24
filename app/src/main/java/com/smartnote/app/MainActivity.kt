@@ -5,6 +5,7 @@ import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
@@ -28,6 +29,14 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var backup: NoteBackup
 
     val backupDocument = mutableStateOf<Pair<Uri, Boolean>?>(null)
+    val pickedNotePhoto = mutableStateOf<Uri?>(null)
+    private val notePhotoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        pickedNotePhoto.value = it
+    }
+
+    fun pickNotePhoto() {
+        notePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
     private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
         if (it != null) backupDocument.value = it to false
     }
@@ -43,7 +52,9 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_SafeNote)
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (BuildConfig.BUILD_TYPE != "demo") {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         enableEdgeToEdge()
         setContent { SafeNote(this) }
     }
