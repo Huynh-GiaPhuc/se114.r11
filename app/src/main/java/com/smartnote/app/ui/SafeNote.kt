@@ -423,14 +423,18 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     val savedPhotos by remember(note.id) { activity.notes.observePhotos(note.id) }.collectAsState(emptyList())
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var title by rememberSaveable(note.id) { mutableStateOf(note.title) }
-    var body by rememberSaveable(note.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(note.content)) }
+    var body by rememberSaveable(note.id, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(markdownToAnnotatedString(note.content)))
+    }
+    var activePendingStyles by remember { mutableStateOf(setOf<InlineStyle>()) }
     var color by rememberSaveable(note.id) { mutableStateOf(note.colorHex) }
     var pinned by rememberSaveable(note.id) { mutableStateOf(note.isPinned) }
     var selected by rememberSaveable(note.id) { mutableStateOf(ArrayList(note.categories.map { it.id })) }
     var busy by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val dirty = title != note.title || body.text != note.content || color != note.colorHex ||
+    val currentSavedContent = annotatedStringToMarkdown(body.annotatedString)
+    val dirty = title != note.title || currentSavedContent != note.content || color != note.colorHex ||
         pinned != note.isPinned || selected.toSet() != note.categories.map { it.id }.toSet() ||
         draftPhotos.newPhotos.isNotEmpty() || draftPhotos.removed.isNotEmpty()
     val pickedPhoto by activity.pickedNotePhoto
@@ -459,13 +463,53 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     val leave: () -> Unit = { if (!busy) { if (dirty) discard = true else back() } }
     BackHandler(onBack = leave)
     if (discard) Confirmation("Bỏ thay đổi?", "Bỏ thay đổi", { discard = false }, back)
+
+    val onBodyChange: (TextFieldValue) -> Unit = { newBody ->
+        val oldText = body.annotatedString.text
+        val newText = newBody.annotatedString.text
+        val oldSelection = body.selection
+        val newSelection = newBody.selection
+
+        if (oldText != newText) {
+            val diff = newText.length - oldText.length
+            if (diff > 0 && activePendingStyles.isNotEmpty()) {
+                val insertedStart = oldSelection.min
+                val insertedEnd = insertedStart + diff
+                val builder = androidx.compose.ui.text.AnnotatedString.Builder(newBody.annotatedString)
+                activePendingStyles.forEach { style ->
+                    val targetStyle = when (style) {
+                        InlineStyle.BOLD -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        InlineStyle.ITALIC -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                        InlineStyle.UNDERLINE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                        InlineStyle.STRIKETHROUGH -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                        InlineStyle.MONOSPACE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    }
+                    builder.addStyle(targetStyle, insertedStart, insertedEnd)
+                }
+                body = newBody.copy(annotatedString = builder.toAnnotatedString())
+            } else {
+                body = newBody
+            }
+        } else {
+            body = newBody
+            if (newSelection.min == newSelection.max) {
+                val cursor = newSelection.min
+                val checkPos = if (cursor > 0) cursor - 1 else 0
+                if (newText.isNotEmpty() && checkPos < newText.length) {
+                    activePendingStyles = getStylesFromAnnotatedString(newBody.annotatedString, checkPos)
+                }
+            }
+        }
+    }
+
     Screen(if (note.id == 0L) "Ghi chú mới" else "Ghi chú", leave, actions = {
         TextButton(enabled = !busy && (title.isNotBlank() || body.text.isNotBlank() ||
             draftPhotos.newPhotos.isNotEmpty() || savedPhotos.any { it.first !in draftPhotos.removed }), onClick = {
             busy = true
             scope.launch(Dispatchers.Main.immediate) {
                 try {
-                    val draft = note.copy(title = title.trim(), content = body.text, colorHex = color, isPinned = pinned, updatedAt = System.currentTimeMillis())
+                    val contentToSave = annotatedStringToMarkdown(body.annotatedString)
+                    val draft = note.copy(title = title.trim(), content = contentToSave, colorHex = color, isPinned = pinned, updatedAt = System.currentTimeMillis())
                     val ids = selected.filter { id -> categories.any { it.id == id } }
                     activity.notes.saveWithPhotos(
                         draft.copy(createdAt = draft.createdAt.takeIf { it != 0L } ?: draft.updatedAt),
@@ -490,39 +534,63 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val formattingOptions = listOf(
-                    Triple("Đậm", "**", "**"),
-                    Triple("Nghiêng", "_", "_"),
-                    Triple("Gạch chân", "<u>", "</u>"),
-                    Triple("Gạch ngang", "~~", "~~"),
-                    Triple("Mã", "`", "`"),
+                val inlineOptions = listOf(
+                    Triple("Đậm", InlineStyle.BOLD, "**"),
+                    Triple("Nghiêng", InlineStyle.ITALIC, "_"),
+                    Triple("Gạch chân", InlineStyle.UNDERLINE, "<u>"),
+                    Triple("Gạch ngang", InlineStyle.STRIKETHROUGH, "~~"),
+                    Triple("Mã", InlineStyle.MONOSPACE, "`")
+                )
+                inlineOptions.forEach { (label, style, _) ->
+                    val isSelected = if (body.selection.min < body.selection.max) {
+                        (body.selection.min until body.selection.max).all { i ->
+                            style in getStylesFromAnnotatedString(body.annotatedString, i)
+                        }
+                    } else {
+                        style in activePendingStyles
+                    }
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            if (body.selection.min < body.selection.max) {
+                                body = toggleInlineStyleForSelection(body, style)
+                            } else {
+                                activePendingStyles = if (style in activePendingStyles) {
+                                    activePendingStyles - style
+                                } else {
+                                    activePendingStyles + style
+                                }
+                            }
+                        },
+                        label = { Text(label) }
+                    )
+                }
+                val blockOptions = listOf(
                     Triple("Đầu dòng", "- ", ""),
                     Triple("Số", "1. ", ""),
                     Triple("Checklist", "- [ ] ", "")
                 )
-                formattingOptions.forEach { (label, prefix, suffix) ->
-                    val isBlock = suffix.isEmpty()
+                blockOptions.forEach { (label, prefix, _) ->
                     OutlinedButton(onClick = {
                         val start = body.selection.min
-                        val end = body.selection.max
-                        val text = body.text
-                        if (isBlock) {
-                            val lineStart = text.lastIndexOf('\n', maxOf(0, start - 1)).let { if (it == -1) 0 else it + 1 }
-                            val newText = text.substring(0, lineStart) + prefix + text.substring(lineStart)
-                            body = TextFieldValue(newText, TextRange(start + prefix.length))
-                        } else {
-                            val selectedText = text.substring(start, end)
-                            val newText = text.replaceRange(start, end, prefix + selectedText + suffix)
-                            val newCursor = if (start == end) start + prefix.length else end + prefix.length + suffix.length
-                            body = TextFieldValue(newText, TextRange(newCursor))
+                        val text = body.annotatedString.text
+                        val lineStart = text.lastIndexOf('\n', maxOf(0, start - 1)).let { if (it == -1) 0 else it + 1 }
+                        val newText = text.substring(0, lineStart) + prefix + text.substring(lineStart)
+                        val builder = androidx.compose.ui.text.AnnotatedString.Builder(newText)
+                        for (range in body.annotatedString.spanStyles) {
+                            val rStart = if (range.start >= lineStart) range.start + prefix.length else range.start
+                            val rEnd = if (range.end > lineStart) range.end + prefix.length else range.end
+                            builder.addStyle(range.item, rStart, rEnd)
                         }
+                        body = TextFieldValue(builder.toAnnotatedString(), TextRange(start + prefix.length))
                     }) { Text(label) }
                 }
             }
-            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Nội dung ghi chú") }, minLines = 5)
+            OutlinedTextField(body, onBodyChange, Modifier.fillMaxWidth(), label = { Text("Nội dung ghi chú") }, minLines = 5)
             if (body.text.isNotBlank()) {
                 Text("Xem trước", style = MaterialTheme.typography.labelLarge)
-                val progress = remember(body.text) { calculateChecklistProgress(body.text) }
+                val rawMarkdown = remember(body.annotatedString) { annotatedStringToMarkdown(body.annotatedString) }
+                val progress = remember(rawMarkdown) { calculateChecklistProgress(rawMarkdown) }
                 if (progress.total > 0) {
                     LinearProgressIndicator(
                         progress = { progress.percentage },
@@ -538,7 +606,7 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                     )
                     Spacer(Modifier.height(4.dp))
                 }
-                Text(formatNote(body.text))
+                Text(formatNote(rawMarkdown))
             }
             Text("Màu ghi chú", style = MaterialTheme.typography.titleSmall)
             var colorExpanded by remember { mutableStateOf(false) }
@@ -619,7 +687,7 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
             }
             if (title.isNotBlank() || body.text.isNotBlank()) TextButton(onClick = {
                 val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, listOf(title, formatNote(body.text).text).filter { it.isNotBlank() }.joinToString("\n\n"))
+                    .putExtra(Intent.EXTRA_TEXT, listOf(title, formatNote(annotatedStringToMarkdown(body.annotatedString)).text).filter { it.isNotBlank() }.joinToString("\n\n"))
                 activity.startActivity(Intent.createChooser(intent, "Chia sẻ ghi chú"))
             }) { Text("Chia sẻ") }
             if (note.id != 0L) TextButton(enabled = !busy, onClick = {
@@ -660,6 +728,207 @@ internal class NotePhotoDraft : ViewModel() {
     val removed = mutableStateListOf<Long>()
 }
 
+internal enum class InlineStyle {
+    BOLD, ITALIC, UNDERLINE, STRIKETHROUGH, MONOSPACE
+}
+
+internal fun markdownToAnnotatedString(text: String): androidx.compose.ui.text.AnnotatedString {
+    val builder = androidx.compose.ui.text.AnnotatedString.Builder()
+    val pattern = Regex("""\*\*([^\r\n]+?)\*\*|(?<![\p{L}\p{N}_])_([^_\r\n]+)_(?![\p{L}\p{N}_])|<u>([^\r\n]+?)<\/u>|~~([^\r\n]+?)~~|`([^`\r\n]+)`""")
+
+    fun parseSegment(segment: String) {
+        var offset = 0
+        for (match in pattern.findAll(segment)) {
+            builder.append(segment.substring(offset, match.range.first))
+            val matchedGroupIndex = (1..5).firstOrNull { match.groups[it] != null } ?: 0
+            val innerText = match.groupValues[matchedGroupIndex]
+
+            val style = when (matchedGroupIndex) {
+                1 -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                2 -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                3 -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                4 -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                5 -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                else -> null
+            }
+
+            if (style != null) {
+                val start = builder.length
+                parseSegment(innerText)
+                val end = builder.length
+                builder.addStyle(style, start, end)
+            } else {
+                builder.append(match.value)
+            }
+            offset = match.range.last + 1
+        }
+        builder.append(segment.substring(offset))
+    }
+
+    parseSegment(text)
+    return builder.toAnnotatedString()
+}
+
+internal fun annotatedStringToMarkdown(annotatedString: androidx.compose.ui.text.AnnotatedString): String {
+    val text = annotatedString.text
+    if (text.isEmpty()) return ""
+
+    val len = text.length
+
+    fun getStylesAtIndex(index: Int): Set<InlineStyle> {
+        val styles = mutableSetOf<InlineStyle>()
+        for (range in annotatedString.spanStyles) {
+            if (index >= range.start && index < range.end) {
+                val item = range.item
+                if (item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold) styles.add(InlineStyle.BOLD)
+                if (item.fontStyle == androidx.compose.ui.text.font.FontStyle.Italic) styles.add(InlineStyle.ITALIC)
+                if (item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.Underline) == true) styles.add(InlineStyle.UNDERLINE)
+                if (item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.LineThrough) == true) styles.add(InlineStyle.STRIKETHROUGH)
+                if (item.fontFamily == androidx.compose.ui.text.font.FontFamily.Monospace) styles.add(InlineStyle.MONOSPACE)
+            }
+        }
+        return styles
+    }
+
+    val sb = StringBuilder()
+    val currentOpenStyles = mutableListOf<InlineStyle>()
+
+    fun closeStyle(style: InlineStyle) {
+        when (style) {
+            InlineStyle.BOLD -> sb.append("**")
+            InlineStyle.ITALIC -> sb.append("_")
+            InlineStyle.UNDERLINE -> sb.append("</u>")
+            InlineStyle.STRIKETHROUGH -> sb.append("~~")
+            InlineStyle.MONOSPACE -> sb.append("`")
+        }
+    }
+
+    fun openStyle(style: InlineStyle) {
+        when (style) {
+            InlineStyle.BOLD -> sb.append("**")
+            InlineStyle.ITALIC -> sb.append("_")
+            InlineStyle.UNDERLINE -> sb.append("<u>")
+            InlineStyle.STRIKETHROUGH -> sb.append("~~")
+            InlineStyle.MONOSPACE -> sb.append("`")
+        }
+    }
+
+    for (i in 0 until len) {
+        val nextStyles = getStylesAtIndex(i)
+
+        var j = currentOpenStyles.size - 1
+        while (j >= 0) {
+            val style = currentOpenStyles[j]
+            if (style !in nextStyles) {
+                for (k in currentOpenStyles.size - 1 downTo j) {
+                    closeStyle(currentOpenStyles[k])
+                }
+                val closed = currentOpenStyles.subList(j, currentOpenStyles.size).toList()
+                currentOpenStyles.subList(j, currentOpenStyles.size).clear()
+                for (styleToReopen in closed) {
+                    if (styleToReopen != style && styleToReopen in nextStyles) {
+                        openStyle(styleToReopen)
+                        currentOpenStyles.add(styleToReopen)
+                    }
+                }
+                break
+            }
+            j--
+        }
+
+        val desiredOrder = listOf(InlineStyle.UNDERLINE, InlineStyle.STRIKETHROUGH, InlineStyle.MONOSPACE, InlineStyle.BOLD, InlineStyle.ITALIC)
+        for (style in desiredOrder) {
+            if (style in nextStyles && style !in currentOpenStyles) {
+                openStyle(style)
+                currentOpenStyles.add(style)
+            }
+        }
+
+        sb.append(text[i])
+    }
+
+    for (k in currentOpenStyles.size - 1 downTo 0) {
+        closeStyle(currentOpenStyles[k])
+    }
+
+    return sb.toString()
+}
+
+internal fun getStylesFromAnnotatedString(annotatedString: androidx.compose.ui.text.AnnotatedString, index: Int): Set<InlineStyle> {
+    val styles = mutableSetOf<InlineStyle>()
+    for (range in annotatedString.spanStyles) {
+        if (index >= range.start && index < range.end) {
+            val item = range.item
+            if (item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold) styles.add(InlineStyle.BOLD)
+            if (item.fontStyle == androidx.compose.ui.text.font.FontStyle.Italic) styles.add(InlineStyle.ITALIC)
+            if (item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.Underline) == true) styles.add(InlineStyle.UNDERLINE)
+            if (item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.LineThrough) == true) styles.add(InlineStyle.STRIKETHROUGH)
+            if (item.fontFamily == androidx.compose.ui.text.font.FontFamily.Monospace) styles.add(InlineStyle.MONOSPACE)
+        }
+    }
+    return styles
+}
+
+internal fun toggleInlineStyleForSelection(
+    value: TextFieldValue,
+    style: InlineStyle
+): TextFieldValue {
+    val start = value.selection.min
+    val end = value.selection.max
+    val annotated = value.annotatedString
+
+    if (start == end) return value
+
+    val isStylePresentAcrossSelection = (start until end).all { i ->
+        style in getStylesFromAnnotatedString(annotated, i)
+    }
+
+    val targetSpanStyle = when (style) {
+        InlineStyle.BOLD -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        InlineStyle.ITALIC -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+        InlineStyle.UNDERLINE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+        InlineStyle.STRIKETHROUGH -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+        InlineStyle.MONOSPACE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+    }
+
+    val newSpans = mutableListOf<androidx.compose.ui.text.AnnotatedString.Range<androidx.compose.ui.text.SpanStyle>>()
+
+    for (range in annotated.spanStyles) {
+        val rStart = range.start
+        val rEnd = range.end
+        val matchesTarget = when (style) {
+            InlineStyle.BOLD -> range.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold
+            InlineStyle.ITALIC -> range.item.fontStyle == androidx.compose.ui.text.font.FontStyle.Italic
+            InlineStyle.UNDERLINE -> range.item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.Underline) == true
+            InlineStyle.STRIKETHROUGH -> range.item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.LineThrough) == true
+            InlineStyle.MONOSPACE -> range.item.fontFamily == androidx.compose.ui.text.font.FontFamily.Monospace
+        }
+
+        if (!matchesTarget) {
+            newSpans.add(range)
+        } else {
+            if (rEnd <= start || rStart >= end) {
+                newSpans.add(range)
+            } else {
+                if (rStart < start) {
+                    newSpans.add(androidx.compose.ui.text.AnnotatedString.Range(range.item, rStart, start))
+                }
+                if (rEnd > end) {
+                    newSpans.add(androidx.compose.ui.text.AnnotatedString.Range(range.item, end, rEnd))
+                }
+            }
+        }
+    }
+
+    if (!isStylePresentAcrossSelection) {
+        newSpans.add(androidx.compose.ui.text.AnnotatedString.Range(targetSpanStyle, start, end))
+    }
+
+    val builder = androidx.compose.ui.text.AnnotatedString.Builder(annotated.text)
+    newSpans.forEach { builder.addStyle(it.item, it.start, it.end) }
+    return value.copy(annotatedString = builder.toAnnotatedString())
+}
+
 internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
         val lines = text.split("\n")
@@ -668,29 +937,28 @@ internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString 
             val trimmed = line.trimStart()
             val indent = line.takeWhile { it.isWhitespace() }
             append(indent)
-            
-            val contentLine = when {
+
+            when {
                 trimmed.startsWith("- [ ] ") -> {
                     pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.Gray))
                     append("☐ ")
                     pop()
-                    trimmed.removePrefix("- [ ] ")
+                    append(markdownToAnnotatedString(trimmed.removePrefix("- [ ] ")))
                 }
                 trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ") -> {
                     pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.Green, textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough))
                     append("☑ ")
+                    pop()
                     val content = trimmed.removePrefix("- [x] ").removePrefix("- [X] ")
                     pushStyle(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough))
-                    appendInlineFormatting(content)
+                    append(markdownToAnnotatedString(content))
                     pop()
-                    pop()
-                    null
                 }
                 trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                     pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.Gray))
                     append("• ")
                     pop()
-                    trimmed.removePrefix("- ").removePrefix("* ")
+                    append(markdownToAnnotatedString(trimmed.removePrefix("- ").removePrefix("* ")))
                 }
                 trimmed.matches(Regex("""^\d+\.\s+.*""")) -> {
                     val match = Regex("""^(\d+\.\s+)""").find(trimmed)
@@ -698,38 +966,15 @@ internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString 
                         pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
                         append(match.value)
                         pop()
-                        trimmed.removePrefix(match.value)
+                        append(markdownToAnnotatedString(trimmed.removePrefix(match.value)))
                     } else {
-                        trimmed
+                        append(markdownToAnnotatedString(trimmed))
                     }
                 }
-                else -> trimmed
-            }
-            if (contentLine != null) {
-                appendInlineFormatting(contentLine)
+                else -> append(markdownToAnnotatedString(trimmed))
             }
         }
     }
-
-private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineFormatting(text: String) {
-    val pattern = Regex("""\*\*([^\r\n]+?)\*\*|(?<![\p{L}\p{N}_])_([^_\r\n]+)_(?![\p{L}\p{N}_])|<u>([^\r\n]+?)<\/u>|~~([^\r\n]+?)~~|`([^`\r\n]+)`""")
-    var offset = 0
-    for (match in pattern.findAll(text)) {
-        append(text.substring(offset, match.range.first))
-        val style = when {
-            match.groups[1] != null -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            match.groups[2] != null -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
-            match.groups[3] != null -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
-            match.groups[4] != null -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
-            else -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-        }
-        pushStyle(style)
-        append(match.groupValues.drop(1).first { it.isNotEmpty() })
-        pop()
-        offset = match.range.last + 1
-    }
-    append(text.substring(offset))
-}
 
 private fun MainActivity.message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
