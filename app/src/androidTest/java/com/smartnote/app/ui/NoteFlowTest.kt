@@ -19,6 +19,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.core.content.IntentCompat
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
@@ -173,6 +175,27 @@ class NoteFlowTest {
         } finally {
             compose.activityRule.scenario.onActivity { it.security.disableAppLock() }
         }
+    }
+
+    @Test
+    fun longClickOnNoteShowsMenuAndActions() {
+        val title = "SafeNote LongClick ${System.currentTimeMillis()}"
+        compose.onNodeWithContentDescription("Tạo ghi chú").performClick()
+        compose.onNodeWithText("Tiêu đề").performTextInput(title)
+        compose.onNodeWithText("Nội dung Markdown").performTextInput("Nội dung ấn giữ")
+        compose.onNodeWithText("Lưu", substring = false).performClick()
+        waitForCard(title)
+
+        compose.onNode(hasClickAction() and hasText(title) and !hasSetTextAction()).performTouchInput { longClick() }
+        compose.onNodeWithText("Xem ghi chú").assertIsDisplayed()
+        compose.onNodeWithText("Chỉnh sửa").assertIsDisplayed()
+        compose.onNodeWithText("Ghim").assertIsDisplayed()
+        compose.onNodeWithText("Chia sẻ").assertIsDisplayed()
+        compose.onNodeWithText("Chuyển vào thùng rác").assertIsDisplayed()
+
+        compose.onNodeWithText("Chỉnh sửa").performClick()
+        waitForText("Ghi chú")
+        compose.onNodeWithText("Lưu", substring = false).assertIsDisplayed()
     }
 
     private fun enterPin(label: String, pin: String) {

@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -216,12 +218,15 @@ private fun Screen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Home(activity: MainActivity, categories: List<Category>, open: (Long) -> Unit, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
     var grid by rememberSaveable { mutableStateOf(true) }
     var menu by remember { mutableStateOf(false) }
+    var noteToTrash by remember { mutableStateOf<Note?>(null) }
+    val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val activeCategory = categories.firstOrNull { it.id == categoryId }
@@ -231,6 +236,18 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
     val notes by flow.collectAsState(emptyList())
     val visible = notes.sortedWith(compareByDescending<Note> { it.isPinned }.thenByDescending { it.updatedAt })
     val colors = MaterialTheme.colorScheme
+
+    noteToTrash?.let { note ->
+        Confirmation("Chuyển ghi chú vào thùng rác?", "Chuyển", { noteToTrash = null }) {
+            noteToTrash = null
+            scope.launch(Dispatchers.Main.immediate) {
+                activity.perform("Không chuyển được ghi chú") {
+                    activity.notes.moveNoteToTrash(note.id)
+                }
+            }
+        }
+    }
+
     Scaffold(floatingActionButton = {
         FloatingActionButton(onClick = { open(0) }, containerColor = colors.tertiaryContainer) {
             NoteIcon(R.drawable.ic_add, "Tạo ghi chú")
@@ -287,33 +304,96 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
             ) {
                 items(visible, key = { it.id }) { note ->
                     val accent = runCatching { Color(AndroidColor.parseColor(note.colorHex)) }.getOrDefault(colors.outline)
-                    OutlinedCard(
-                        onClick = { open(note.id) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = if (grid) 156.dp else 88.dp),
-                        colors = CardDefaults.outlinedCardColors(containerColor = colors.surfaceVariant),
-                        border = BorderStroke(1.dp, colors.outline)
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.size(8.dp).background(accent, CircleShape))
-                                Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary,
-                                    style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    var cardMenuExpanded by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = if (grid) 156.dp else 88.dp)
+                                .combinedClickable(
+                                    onClick = { open(note.id) },
+                                    onLongClick = { cardMenuExpanded = true }
+                                ),
+                            colors = CardDefaults.outlinedCardColors(containerColor = colors.surfaceVariant),
+                            border = BorderStroke(1.dp, colors.outline)
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(Modifier.size(8.dp).background(accent, CircleShape))
+                                    Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary,
+                                        style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (note.isPinned) Text("Đã ghim", style = MaterialTheme.typography.labelMedium)
+                                if (note.content.isNotBlank()) {
+                                    val progress = remember(note.content) { calculateChecklistProgress(note.content) }
+                                    if (progress.total > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { progress.percentage },
+                                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                                            color = colors.primary,
+                                            trackColor = colors.surfaceVariant
+                                        )
+                                    }
+                                    Text(formatNote(note.content), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name },
+                                    style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
-                            if (note.isPinned) Text("Đã ghim", style = MaterialTheme.typography.labelMedium)
-                            if (note.content.isNotBlank()) {
-                                val progress = remember(note.content) { calculateChecklistProgress(note.content) }
-                                if (progress.total > 0) {
-                                    LinearProgressIndicator(
-                                        progress = { progress.percentage },
-                                        modifier = Modifier.fillMaxWidth().height(4.dp),
-                                        color = colors.primary,
-                                        trackColor = colors.surfaceVariant
+                        }
+                        DropdownMenu(
+                            expanded = cardMenuExpanded,
+                            onDismissRequest = { cardMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Xem ghi chú") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    open(note.id)
+                                },
+                                leadingIcon = { NoteIcon(R.drawable.ic_back, "Xem ghi chú") }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Chỉnh sửa") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    navigate("edit/${note.id}")
+                                },
+                                leadingIcon = { NoteIcon(R.drawable.ic_edit, "Chỉnh sửa") }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (note.isPinned) "Bỏ ghim" else "Ghim") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    scope.launch(Dispatchers.Main.immediate) {
+                                        activity.perform("Không đổi được trạng thái ghim") {
+                                            activity.notes.updateNote(note.copy(isPinned = !note.isPinned), note.categories.map { it.id })
+                                        }
+                                    }
+                                },
+                                leadingIcon = {
+                                    NoteIcon(
+                                        if (note.isPinned) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark,
+                                        if (note.isPinned) "Bỏ ghim" else "Ghim"
                                     )
                                 }
-                                Text(formatNote(note.content), maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name },
-                                style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Chia sẻ") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    activity.shareNote(note.title, note.content)
+                                },
+                                leadingIcon = { NoteIcon(R.drawable.ic_share, "Chia sẻ") }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Chuyển vào thùng rác") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    noteToTrash = note
+                                },
+                                leadingIcon = { NoteIcon(R.drawable.ic_trash, "Chuyển vào thùng rác") }
+                            )
                         }
                     }
                 }
