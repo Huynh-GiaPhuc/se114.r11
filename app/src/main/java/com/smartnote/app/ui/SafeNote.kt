@@ -240,6 +240,7 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
     var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
     var grid by rememberSaveable { mutableStateOf(true) }
     var menu by remember { mutableStateOf(false) }
+    var layoutDialog by remember { mutableStateOf(false) }
     var noteToTrash by remember { mutableStateOf<Note?>(null) }
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
@@ -263,6 +264,32 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
         }
     }
 
+    if (layoutDialog) {
+        AlertDialog(
+            onDismissRequest = { layoutDialog = false },
+            title = { Text("Sắp xếp ghi chú") },
+            text = {
+                Column {
+                    listOf(true to "Lưới", false to "Danh sách").forEach { (isGrid, label) ->
+                        Row(
+                            Modifier.fillMaxWidth().combinedClickable(
+                                onClick = { grid = isGrid; layoutDialog = false }
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = grid == isGrid,
+                                onClick = { grid = isGrid; layoutDialog = false }
+                            )
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { layoutDialog = false }) { Text("Đóng") } }
+        )
+    }
+
     Scaffold(floatingActionButton = {
         FloatingActionButton(onClick = { open(0) }, containerColor = colors.tertiaryContainer) {
             NoteIcon(R.drawable.ic_add, "Tạo ghi chú")
@@ -276,8 +303,8 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
                         IconButton(onClick = { menu = true }) { NoteIcon(R.drawable.ic_menu, "Menu") }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(
-                                text = { Text(if (grid) "Chế độ danh sách" else "Chế độ lưới") },
-                                onClick = { grid = !grid; menu = false }
+                                text = { Text("Sắp xếp ghi chú") },
+                                onClick = { layoutDialog = true; menu = false }
                             )
                             listOf("Danh mục" to "categories", "Thùng rác" to "trash", "Cài đặt" to "settings").forEach { (label, route) ->
                                 DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; navigate(route) })
@@ -310,8 +337,19 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
             if (activeCategory != null) {
                 FilterChip(true, { categoryId = null }, label = { Text("${activeCategory.name} ×") })
             }
-            if (visible.isEmpty()) Text("Chưa có ghi chú phù hợp", Modifier.padding(vertical = 24.dp))
-            LazyVerticalGrid(
+            if (visible.isEmpty()) {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (query.isBlank() && activeCategory == null) {
+                            "Chưa có ghi chú."
+                        } else {
+                            "Không tìm thấy ghi chú phù hợp."
+                        },
+                        Modifier.padding(24.dp),
+                        color = colors.onSurfaceVariant
+                    )
+                }
+            } else LazyVerticalGrid(
                 columns = if (grid) GridCells.Adaptive(156.dp) else GridCells.Fixed(1),
                 contentPadding = PaddingValues(top = 32.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
