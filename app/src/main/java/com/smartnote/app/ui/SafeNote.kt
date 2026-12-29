@@ -1,9 +1,14 @@
 package com.smartnote.app.ui
 
+import android.app.Activity
+import android.Manifest
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -82,6 +87,13 @@ private val colorNames = listOf(
     "Xanh ngọc",
     "Xám",
     "Đỏ nhạt"
+)
+private val speechLanguages = listOf(
+    "Tiếng Việt" to "vi-VN",
+    "English (US)" to "en-US",
+    "English (UK)" to "en-GB",
+    "Español" to "es-ES",
+    "Français" to "fr-FR",
 )
 
 @Composable
@@ -512,6 +524,9 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     val templateState = rememberSaveableStateHolder()
     val savedPhotos by remember(note.id) { activity.notes.observePhotos(note.id) }.collectAsState(emptyList())
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
+    var speechLanguageTag by rememberSaveable { mutableStateOf("vi-VN") }
+    var speechLanguageExpanded by rememberSaveable { mutableStateOf(false) }
+
     var title by rememberSaveable(note.id) { mutableStateOf(note.title) }
     val initial = remember(note.id) { StyledBody.read(note.content) }
     var body by rememberSaveable(note.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial.text)) }
@@ -526,6 +541,43 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
         val updated = continueList(body, next)
         masks = StyledBody(body.text, masks).edit(body,updated,if (updated === next) active else 0)
         body = updated
+    }
+    val speechRecognizerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spokenText = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spokenText.isNullOrBlank()) {
+                val currentText = body.text
+                val cursor = body.selection.min.coerceIn(0, currentText.length)
+                val prefix = if (currentText.isNotEmpty() && cursor > 0 && !currentText[cursor - 1].isWhitespace()) " " else ""
+                val suffix = if (cursor < currentText.length && !currentText[cursor].isWhitespace()) " " else ""
+                val newText = currentText.substring(0, cursor) + prefix + spokenText + suffix + currentText.substring(cursor)
+                updateBody(TextFieldValue(newText, TextRange(cursor + prefix.length + spokenText.length + suffix.length)))
+                activity.message("Đã thêm văn bản từ giọng nói")
+            } else {
+                activity.message("Không nhận diện được giọng nói")
+            }
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            try {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLanguageTag)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLanguageTag)
+                }
+                speechRecognizerLauncher.launch(intent)
+            } catch (_: Exception) {
+                activity.message("Thiết bị không hỗ trợ nhận diện giọng nói")
+            }
+        } else {
+            activity.message("Cần cấp quyền ghi âm để sử dụng tính năng này")
+        }
     }
     var color by rememberSaveable(note.id) { mutableStateOf(note.colorHex) }
     var pinned by rememberSaveable(note.id) { mutableStateOf(note.isPinned) }
@@ -712,6 +764,40 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                 }, label = { Text(category.name) })
             }
             FilterChip(pinned, { pinned = !pinned }, label = { Text("Ghim ghi chú") })
+            ExposedDropdownMenuBox(
+                expanded = speechLanguageExpanded,
+                onExpandedChange = { speechLanguageExpanded = it },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = speechLanguages.firstOrNull { it.second == speechLanguageTag }?.first ?: "Tiếng Việt",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Ngôn ngữ nhận dạng") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = speechLanguageExpanded) },
+                    modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = speechLanguageExpanded,
+                    onDismissRequest = { speechLanguageExpanded = false }
+                ) {
+                    speechLanguages.forEach { (label, languageTag) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                speechLanguageTag = languageTag
+                                speechLanguageExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            ) { Text("🎙️ Nhập bằng giọng nói") }
             OutlinedButton(
                 enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
                 onClick = { cameraOpen = true }
