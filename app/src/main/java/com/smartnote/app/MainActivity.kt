@@ -2,7 +2,6 @@ package com.smartnote.app
 
 import android.os.Bundle
 import android.net.Uri
-import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest

@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -219,12 +221,15 @@ private fun Screen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Home(activity: MainActivity, categories: List<Category>, open: (Long) -> Unit, navigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
     var grid by rememberSaveable { mutableStateOf(true) }
     var menu by remember { mutableStateOf(false) }
+    var noteToTrash by remember { mutableStateOf<Note?>(null) }
+    val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val activeCategory = categories.firstOrNull { it.id == categoryId }
@@ -234,6 +239,18 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
     val notes by flow.collectAsState(emptyList())
     val visible = notes.sortedWith(compareByDescending<Note> { it.isPinned }.thenByDescending { it.updatedAt })
     val colors = MaterialTheme.colorScheme
+
+    noteToTrash?.let { note ->
+        Confirmation("Chuyển ghi chú vào thùng rác?", "Chuyển", { noteToTrash = null }) {
+            noteToTrash = null
+            scope.launch(Dispatchers.Main.immediate) {
+                activity.perform("Không chuyển được ghi chú") {
+                    activity.notes.moveNoteToTrash(note.id)
+                }
+            }
+        }
+    }
+
     Scaffold(floatingActionButton = {
         FloatingActionButton(onClick = { open(0) }, containerColor = colors.tertiaryContainer) {
             NoteIcon(R.drawable.ic_add, "Tạo ghi chú")
@@ -290,33 +307,96 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
             ) {
                 items(visible, key = { it.id }) { note ->
                     val accent = runCatching { Color(AndroidColor.parseColor(note.colorHex)) }.getOrDefault(colors.outline)
-                    OutlinedCard(
-                        onClick = { open(note.id) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = if (grid) 156.dp else 88.dp),
-                        colors = CardDefaults.outlinedCardColors(containerColor = colors.surfaceVariant),
-                        border = BorderStroke(1.dp, colors.outline)
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(Modifier.size(8.dp).background(accent, CircleShape))
-                                Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary,
-                                    style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    var cardMenuExpanded by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = if (grid) 156.dp else 88.dp)
+                                .combinedClickable(
+                                    onClick = { open(note.id) },
+                                    onLongClick = { cardMenuExpanded = true }
+                                ),
+                            colors = CardDefaults.outlinedCardColors(containerColor = colors.surfaceVariant),
+                            border = BorderStroke(1.dp, colors.outline)
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(Modifier.size(8.dp).background(accent, CircleShape))
+                                    Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary,
+                                        style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (note.isPinned) Text("Đã ghim", style = MaterialTheme.typography.labelMedium)
+                                if (note.content.isNotBlank()) {
+                                    val progress = remember(note.content) { calculateChecklistProgress(note.content) }
+                                    if (progress.total > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { progress.percentage },
+                                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                                            color = colors.primary,
+                                            trackColor = colors.surfaceVariant
+                                        )
+                                    }
+                                    Text(formatNote(note.content), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name },
+                                    style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
-                            if (note.isPinned) Text("Đã ghim", style = MaterialTheme.typography.labelMedium)
-                            if (note.content.isNotBlank()) {
-                                val progress = remember(note.content) { calculateChecklistProgress(note.content) }
-                                if (progress.total > 0) {
-                                    LinearProgressIndicator(
-                                        progress = { progress.percentage },
-                                        modifier = Modifier.fillMaxWidth().height(4.dp),
-                                        color = colors.primary,
-                                        trackColor = colors.surfaceVariant
+                        }
+                        DropdownMenu(
+                            expanded = cardMenuExpanded,
+                            onDismissRequest = { cardMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Xem ghi chú") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    open(note.id)
+                                },
+                                leadingIcon = { NoteIcon(R.drawable.ic_back, "Xem ghi chú") }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Chỉnh sửa") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    navigate("edit/${note.id}")
+                                },
+                                leadingIcon = { NoteIcon(R.drawable.ic_edit, "Chỉnh sửa") }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (note.isPinned) "Bỏ ghim" else "Ghim") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    scope.launch(Dispatchers.Main.immediate) {
+                                        activity.perform("Không đổi được trạng thái ghim") {
+                                            activity.notes.updateNote(note.copy(isPinned = !note.isPinned), note.categories.map { it.id })
+                                        }
+                                    }
+                                },
+                                leadingIcon = {
+                                    NoteIcon(
+                                        if (note.isPinned) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark,
+                                        if (note.isPinned) "Bỏ ghim" else "Ghim"
                                     )
                                 }
-                                Text(formatNote(note.content), maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name },
-                                style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Chia sẻ") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    activity.shareNote(note.title, note.content)
+                                },
+                                leadingIcon = { NoteIcon(R.drawable.ic_share, "Chia sẻ") }
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Chuyển vào thùng rác") },
+                                onClick = {
+                                    cardMenuExpanded = false
+                                    noteToTrash = note
+                                },
+                                leadingIcon = { NoteIcon(R.drawable.ic_trash, "Chuyển vào thùng rác") }
+                            )
                         }
                     }
                 }
@@ -497,6 +577,45 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     val leave: () -> Unit = { if (!busy) { if (dirty) discard = true else back() } }
     BackHandler(onBack = leave)
     if (discard) Confirmation("Bỏ thay đổi?", "Bỏ thay đổi", { discard = false }, back)
+
+    val onBodyChange: (TextFieldValue) -> Unit = { newBody ->
+        val oldText = body.annotatedString.text
+        val newText = newBody.annotatedString.text
+        val oldSelection = body.selection
+        val newSelection = newBody.selection
+
+        if (oldText != newText) {
+            val diff = newText.length - oldText.length
+            if (diff > 0 && activePendingStyles.isNotEmpty()) {
+                val insertedStart = oldSelection.min
+                val insertedEnd = insertedStart + diff
+                val builder = androidx.compose.ui.text.AnnotatedString.Builder(newBody.annotatedString)
+                activePendingStyles.forEach { style ->
+                    val targetStyle = when (style) {
+                        InlineStyle.BOLD -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        InlineStyle.ITALIC -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                        InlineStyle.UNDERLINE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                        InlineStyle.STRIKETHROUGH -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                        InlineStyle.MONOSPACE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    }
+                    builder.addStyle(targetStyle, insertedStart, insertedEnd)
+                }
+                body = newBody.copy(annotatedString = builder.toAnnotatedString())
+            } else {
+                body = newBody
+            }
+        } else {
+            body = newBody
+            if (newSelection.min == newSelection.max) {
+                val cursor = newSelection.min
+                val checkPos = if (cursor > 0) cursor - 1 else 0
+                if (newText.isNotEmpty() && checkPos < newText.length) {
+                    activePendingStyles = getStylesFromAnnotatedString(newBody.annotatedString, checkPos)
+                }
+            }
+        }
+    }
+
     Screen(if (note.id == 0L) "Ghi chú mới" else "Ghi chú", leave, actions = {
         TextButton(enabled = !busy && (title.isNotBlank() || body.text.isNotBlank() ||
             draftPhotos.newPhotos.isNotEmpty() || savedPhotos.any { it.first !in draftPhotos.removed }), onClick = {
@@ -698,6 +817,207 @@ internal class NotePhotoDraft : ViewModel() {
     val removed = mutableStateListOf<Long>()
 }
 
+internal enum class InlineStyle {
+    BOLD, ITALIC, UNDERLINE, STRIKETHROUGH, MONOSPACE
+}
+
+internal fun markdownToAnnotatedString(text: String): androidx.compose.ui.text.AnnotatedString {
+    val builder = androidx.compose.ui.text.AnnotatedString.Builder()
+    val pattern = Regex("""\*\*([^\r\n]+?)\*\*|(?<![\p{L}\p{N}_])_([^_\r\n]+)_(?![\p{L}\p{N}_])|<u>([^\r\n]+?)<\/u>|~~([^\r\n]+?)~~|`([^`\r\n]+)`""")
+
+    fun parseSegment(segment: String) {
+        var offset = 0
+        for (match in pattern.findAll(segment)) {
+            builder.append(segment.substring(offset, match.range.first))
+            val matchedGroupIndex = (1..5).firstOrNull { match.groups[it] != null } ?: 0
+            val innerText = match.groupValues[matchedGroupIndex]
+
+            val style = when (matchedGroupIndex) {
+                1 -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                2 -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                3 -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                4 -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                5 -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                else -> null
+            }
+
+            if (style != null) {
+                val start = builder.length
+                parseSegment(innerText)
+                val end = builder.length
+                builder.addStyle(style, start, end)
+            } else {
+                builder.append(match.value)
+            }
+            offset = match.range.last + 1
+        }
+        builder.append(segment.substring(offset))
+    }
+
+    parseSegment(text)
+    return builder.toAnnotatedString()
+}
+
+internal fun annotatedStringToMarkdown(annotatedString: androidx.compose.ui.text.AnnotatedString): String {
+    val text = annotatedString.text
+    if (text.isEmpty()) return ""
+
+    val len = text.length
+
+    fun getStylesAtIndex(index: Int): Set<InlineStyle> {
+        val styles = mutableSetOf<InlineStyle>()
+        for (range in annotatedString.spanStyles) {
+            if (index >= range.start && index < range.end) {
+                val item = range.item
+                if (item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold) styles.add(InlineStyle.BOLD)
+                if (item.fontStyle == androidx.compose.ui.text.font.FontStyle.Italic) styles.add(InlineStyle.ITALIC)
+                if (item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.Underline) == true) styles.add(InlineStyle.UNDERLINE)
+                if (item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.LineThrough) == true) styles.add(InlineStyle.STRIKETHROUGH)
+                if (item.fontFamily == androidx.compose.ui.text.font.FontFamily.Monospace) styles.add(InlineStyle.MONOSPACE)
+            }
+        }
+        return styles
+    }
+
+    val sb = StringBuilder()
+    val currentOpenStyles = mutableListOf<InlineStyle>()
+
+    fun closeStyle(style: InlineStyle) {
+        when (style) {
+            InlineStyle.BOLD -> sb.append("**")
+            InlineStyle.ITALIC -> sb.append("_")
+            InlineStyle.UNDERLINE -> sb.append("</u>")
+            InlineStyle.STRIKETHROUGH -> sb.append("~~")
+            InlineStyle.MONOSPACE -> sb.append("`")
+        }
+    }
+
+    fun openStyle(style: InlineStyle) {
+        when (style) {
+            InlineStyle.BOLD -> sb.append("**")
+            InlineStyle.ITALIC -> sb.append("_")
+            InlineStyle.UNDERLINE -> sb.append("<u>")
+            InlineStyle.STRIKETHROUGH -> sb.append("~~")
+            InlineStyle.MONOSPACE -> sb.append("`")
+        }
+    }
+
+    for (i in 0 until len) {
+        val nextStyles = getStylesAtIndex(i)
+
+        var j = currentOpenStyles.size - 1
+        while (j >= 0) {
+            val style = currentOpenStyles[j]
+            if (style !in nextStyles) {
+                for (k in currentOpenStyles.size - 1 downTo j) {
+                    closeStyle(currentOpenStyles[k])
+                }
+                val closed = currentOpenStyles.subList(j, currentOpenStyles.size).toList()
+                currentOpenStyles.subList(j, currentOpenStyles.size).clear()
+                for (styleToReopen in closed) {
+                    if (styleToReopen != style && styleToReopen in nextStyles) {
+                        openStyle(styleToReopen)
+                        currentOpenStyles.add(styleToReopen)
+                    }
+                }
+                break
+            }
+            j--
+        }
+
+        val desiredOrder = listOf(InlineStyle.UNDERLINE, InlineStyle.STRIKETHROUGH, InlineStyle.MONOSPACE, InlineStyle.BOLD, InlineStyle.ITALIC)
+        for (style in desiredOrder) {
+            if (style in nextStyles && style !in currentOpenStyles) {
+                openStyle(style)
+                currentOpenStyles.add(style)
+            }
+        }
+
+        sb.append(text[i])
+    }
+
+    for (k in currentOpenStyles.size - 1 downTo 0) {
+        closeStyle(currentOpenStyles[k])
+    }
+
+    return sb.toString()
+}
+
+internal fun getStylesFromAnnotatedString(annotatedString: androidx.compose.ui.text.AnnotatedString, index: Int): Set<InlineStyle> {
+    val styles = mutableSetOf<InlineStyle>()
+    for (range in annotatedString.spanStyles) {
+        if (index >= range.start && index < range.end) {
+            val item = range.item
+            if (item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold) styles.add(InlineStyle.BOLD)
+            if (item.fontStyle == androidx.compose.ui.text.font.FontStyle.Italic) styles.add(InlineStyle.ITALIC)
+            if (item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.Underline) == true) styles.add(InlineStyle.UNDERLINE)
+            if (item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.LineThrough) == true) styles.add(InlineStyle.STRIKETHROUGH)
+            if (item.fontFamily == androidx.compose.ui.text.font.FontFamily.Monospace) styles.add(InlineStyle.MONOSPACE)
+        }
+    }
+    return styles
+}
+
+internal fun toggleInlineStyleForSelection(
+    value: TextFieldValue,
+    style: InlineStyle
+): TextFieldValue {
+    val start = value.selection.min
+    val end = value.selection.max
+    val annotated = value.annotatedString
+
+    if (start == end) return value
+
+    val isStylePresentAcrossSelection = (start until end).all { i ->
+        style in getStylesFromAnnotatedString(annotated, i)
+    }
+
+    val targetSpanStyle = when (style) {
+        InlineStyle.BOLD -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        InlineStyle.ITALIC -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+        InlineStyle.UNDERLINE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+        InlineStyle.STRIKETHROUGH -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
+        InlineStyle.MONOSPACE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+    }
+
+    val newSpans = mutableListOf<androidx.compose.ui.text.AnnotatedString.Range<androidx.compose.ui.text.SpanStyle>>()
+
+    for (range in annotated.spanStyles) {
+        val rStart = range.start
+        val rEnd = range.end
+        val matchesTarget = when (style) {
+            InlineStyle.BOLD -> range.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold
+            InlineStyle.ITALIC -> range.item.fontStyle == androidx.compose.ui.text.font.FontStyle.Italic
+            InlineStyle.UNDERLINE -> range.item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.Underline) == true
+            InlineStyle.STRIKETHROUGH -> range.item.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.LineThrough) == true
+            InlineStyle.MONOSPACE -> range.item.fontFamily == androidx.compose.ui.text.font.FontFamily.Monospace
+        }
+
+        if (!matchesTarget) {
+            newSpans.add(range)
+        } else {
+            if (rEnd <= start || rStart >= end) {
+                newSpans.add(range)
+            } else {
+                if (rStart < start) {
+                    newSpans.add(androidx.compose.ui.text.AnnotatedString.Range(range.item, rStart, start))
+                }
+                if (rEnd > end) {
+                    newSpans.add(androidx.compose.ui.text.AnnotatedString.Range(range.item, end, rEnd))
+                }
+            }
+        }
+    }
+
+    if (!isStylePresentAcrossSelection) {
+        newSpans.add(androidx.compose.ui.text.AnnotatedString.Range(targetSpanStyle, start, end))
+    }
+
+    val builder = androidx.compose.ui.text.AnnotatedString.Builder(annotated.text)
+    newSpans.forEach { builder.addStyle(it.item, it.start, it.end) }
+    return value.copy(annotatedString = builder.toAnnotatedString())
+}
+
 internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString =
     androidx.compose.ui.text.buildAnnotatedString {
         val lines = text.split("\n")
@@ -706,29 +1026,28 @@ internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString 
             val trimmed = line.trimStart()
             val indent = line.takeWhile { it.isWhitespace() }
             append(indent)
-            
-            val contentLine = when {
+
+            when {
                 trimmed.startsWith("- [ ] ") -> {
                     pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.Gray))
                     append("☐ ")
                     pop()
-                    trimmed.removePrefix("- [ ] ")
+                    append(markdownToAnnotatedString(trimmed.removePrefix("- [ ] ")))
                 }
                 trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ") -> {
                     pushStyle(androidx.compose.ui.text.SpanStyle(color = Color.Green, textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough))
                     append("☑ ")
+                    pop()
                     val content = trimmed.removePrefix("- [x] ").removePrefix("- [X] ")
                     pushStyle(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough))
                     append(StyledBody.read(content).display())
                     pop()
-                    pop()
-                    null
                 }
                 trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
                     pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = Color.Gray))
                     append("• ")
                     pop()
-                    trimmed.removePrefix("- ").removePrefix("* ")
+                    append(markdownToAnnotatedString(trimmed.removePrefix("- ").removePrefix("* ")))
                 }
                 trimmed.matches(Regex("""^\d+\.\s+.*""")) -> {
                     val match = Regex("""^(\d+\.\s+)""").find(trimmed)
@@ -736,9 +1055,9 @@ internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString 
                         pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
                         append(match.value)
                         pop()
-                        trimmed.removePrefix(match.value)
+                        append(markdownToAnnotatedString(trimmed.removePrefix(match.value)))
                     } else {
-                        trimmed
+                        append(markdownToAnnotatedString(trimmed))
                     }
                 }
                 else -> trimmed
