@@ -2,8 +2,51 @@ package com.smartnote.app.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 
 class NoteFormattingTest {
+    private fun enter(text: String, at: Int = text.length): TextFieldValue =
+        continueList(TextFieldValue(text,TextRange(at)),
+            TextFieldValue(text.replaceRange(at,at,"\n"),TextRange(at+1)))
+
+    @Test
+    fun continuesNumberedAndDashedLists() {
+        assertEquals("1.\n2. ",enter("1.").text)
+        assertEquals("  9. Mẫu\n  10. ",enter("  9. Mẫu").text)
+        assertEquals("- vật liệu\n- ",enter("- vật liệu").text)
+        assertEquals("1. a\n2. b",enter("1. ab",4).text)
+        assertEquals(8,enter("1. ab",4).selection.start)
+    }
+
+    @Test
+    fun exitsEmptyListAndIgnoresOrdinaryText() {
+        assertEquals("1. A\n",enter("1. A\n2. ").text)
+        assertEquals("- A\n",enter("- A\n- ").text)
+        for (text in listOf("1.25","-42","Nội dung","")) assertEquals(text+"\n",enter(text).text)
+    }
+
+    @Test
+    fun boldTypingDoesNotInsertMarkersEvenDuringVietnameseComposition() {
+        var body = StyledBody.read("")
+        for (value in listOf("a", "â", "ấ", "ấ\n", "ấ\nb")) {
+            val old = androidx.compose.ui.text.input.TextFieldValue(body.text, androidx.compose.ui.text.TextRange(body.text.length))
+            val next = androidx.compose.ui.text.input.TextFieldValue(value)
+            body = StyledBody(value, body.edit(old,next,1))
+            assertEquals(value,body.display().text)
+            assertEquals(androidx.compose.ui.text.font.FontWeight.Bold,body.display().spanStyles.first().item.fontWeight)
+        }
+        assertEquals(body.display(),formatNote(body.encode()))
+    }
+
+    @Test
+    fun combinedFormattingSurvivesSavingAndOpening() {
+        val value = StyledBody("ad normal", "\u0007\u0007"+"\u0000".repeat(7))
+        assertEquals(value, StyledBody.read(value.encode()))
+        assertEquals("ad normal",formatNote(value.encode()).text)
+        assertEquals("ad",StyledBody.read("****_<u>ad</u>_").text)
+    }
+
     @Test
     fun formatsSupportedMarkupAndPreservesUnfinishedMarkers() {
         val result = formatNote("Mở **đậm**, _nghiêng_, `code`\n**chưa đóng")

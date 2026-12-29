@@ -36,10 +36,14 @@ object DatabaseModule {
             SmartNoteDatabase.DATABASE_NAME
         )
             .openHelperFactory(factory)
-            .addMigrations(SmartNoteDatabase.MIGRATION_2_3)
+            .addCallback(SmartNoteDatabase.initialTemplates)
+            .addMigrations(SmartNoteDatabase.MIGRATION_2_3, SmartNoteDatabase.MIGRATION_3_4)
             .fallbackToDestructiveMigration()
             .build()
     }
+
+    @Provides
+    fun provideTemplates(database: SmartNoteDatabase) = database.templateDao
 
     @Provides
     @Singleton

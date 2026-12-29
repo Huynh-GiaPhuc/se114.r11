@@ -9,6 +9,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import com.smartnote.app.ui.writeReport
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import com.smartnote.app.domain.repository.CategoryRepository
 import com.smartnote.app.domain.repository.NoteRepository
 import com.smartnote.app.data.local.database.NoteBackup
@@ -22,6 +26,7 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
     @Inject lateinit var notes: NoteRepository
+    @Inject lateinit var templates: com.smartnote.app.data.local.dao.TemplateDao
     @Inject lateinit var categories: CategoryRepository
     @Inject lateinit var security: SecurityManager
     @Inject lateinit var crypto: CryptoManager
@@ -30,6 +35,39 @@ class MainActivity : FragmentActivity() {
 
     val backupDocument = mutableStateOf<Pair<Uri, Boolean>?>(null)
     val pickedNotePhoto = mutableStateOf<Uri?>(null)
+    private var reportId = 0L
+    private val reportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val id = reportId
+        reportId = 0L
+        if (uri != null && id != 0L) lifecycleScope.launch {
+            security.isUnlocked.first { it }
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val note = checkNotNull(notes.getNoteById(id).first())
+                    val photos = notes.observePhotos(id).first()
+                    checkNotNull(contentResolver.openOutputStream(uri)).use { out ->
+                        writeReport(out, note, photos.map { it.second })
+                    }
+                }
+                "Đã xuất PDF"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                "Xuất PDF thất bại. Hãy kiểm tra nơi lưu."
+            }
+            android.widget.Toast.makeText(this@MainActivity, result, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun exportReport(id: Long) {
+        reportId = id
+        reportPicker.launch("SafeNote-$id.pdf")
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putLong("reportId", reportId)
+        super.onSaveInstanceState(outState)
+    }
     private val notePhotoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
         pickedNotePhoto.value = it
     }
@@ -52,6 +90,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_SafeNote)
         super.onCreate(savedInstanceState)
+        reportId = savedInstanceState?.getLong("reportId") ?: 0L
         if (BuildConfig.BUILD_TYPE != "demo") {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }

@@ -12,6 +12,10 @@ import android.util.Size
 import android.net.Uri
 import android.os.Build
 import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +34,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -54,8 +60,10 @@ internal fun NoteCamera(activity: MainActivity, onClose: () -> Unit, onPhoto: (B
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     var photo by remember { mutableStateOf<Bitmap?>(null) }
-    var filter by remember { mutableStateOf(PhotoFilter.ORIGINAL) }
-    var strength by remember { mutableFloatStateOf(1f) }
+    var filters by rememberSaveable(stateSaver = PhotoFilterSettings.Saver) {
+        mutableStateOf(PhotoFilterSettings())
+    }
+    val matrix = remember(filters) { filters.selected.matrix(filters.strength) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -73,26 +81,20 @@ internal fun NoteCamera(activity: MainActivity, onClose: () -> Unit, onPhoto: (B
                 Text("Cho phép SafeNote sử dụng camera để chụp ảnh.")
                 Button(onClick = { permission.launch(Manifest.permission.CAMERA) }) { Text("Cho phép camera") }
             }
-            captured == null -> CameraPreview(activity, Modifier.weight(1f), busy, { busy = it }, {
-                photo = it
-                error = null
-            }, { error = it })
+            captured == null -> CameraPreview(
+                activity, Modifier.weight(1f), matrix, busy, { busy = it }, {
+                    photo = it
+                    error = null
+                }, { error = it },
+                controls = { CameraFilterControls(filters, busy) { filters = it } }
+            )
             else -> {
-                val matrix = remember(filter, strength) { filter.matrix(strength) }
                 Image(
                     captured.asImageBitmap(), "Ảnh đã chụp",
                     Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit,
                     colorFilter = ColorFilter.colorMatrix(ColorMatrix(matrix))
                 )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PhotoFilter.entries.forEach { option ->
-                        FilterChip(filter == option, { filter = option }, enabled = !busy, label = { Text(option.label) })
-                    }
-                }
-                if (filter != PhotoFilter.ORIGINAL) {
-                    Text("Cường độ ${(strength * 100).roundToInt()}%")
-                    Slider(strength, { strength = it }, enabled = !busy)
-                }
+                CameraFilterControls(filters, busy) { filters = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(enabled = !busy, onClick = { photo = null; error = null }) { Text("Chụp lại") }
                     Button(enabled = !busy, onClick = {
@@ -118,9 +120,24 @@ internal fun NoteCamera(activity: MainActivity, onClose: () -> Unit, onPhoto: (B
 }
 
 @Composable
+private fun CameraFilterControls(settings: PhotoFilterSettings, busy: Boolean, onChange: (PhotoFilterSettings) -> Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PhotoFilter.entries.forEach { option ->
+            FilterChip(settings.selected == option, { onChange(settings.select(option)) }, enabled = !busy,
+                label = { Text(option.label) })
+        }
+    }
+    if (settings.selected != PhotoFilter.ORIGINAL) {
+        Text("Cường độ ${(settings.strength * 100).roundToInt()}%")
+        Slider(settings.strength, { onChange(settings.adjust(it)) }, enabled = !busy)
+    }
+}
+
+@Composable
 private fun CameraPreview(
-    activity: MainActivity, modifier: Modifier, busy: Boolean, setBusy: (Boolean) -> Unit,
-    onPhoto: (Bitmap) -> Unit, onError: (String) -> Unit
+    activity: MainActivity, modifier: Modifier, matrix: FloatArray, busy: Boolean, setBusy: (Boolean) -> Unit,
+    onPhoto: (Bitmap) -> Unit, onError: (String) -> Unit,
+    controls: @Composable () -> Unit
 ) {
     val previewView = remember(activity) {
         PreviewView(activity).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
@@ -134,10 +151,18 @@ private fun CameraPreview(
     val executor = remember(activity) { ContextCompat.getMainExecutor(activity) }
     val scope = rememberCoroutineScope()
     val reportError by rememberUpdatedState(onError)
+    val currentMatrix by rememberUpdatedState(matrix)
+    val liveFilter = remember(previewView) { LivePreviewFilter() }
     var ready by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf(false) }
     DisposableEffect(activity, previewView, capture) {
         active = true
+        // COMPATIBLE uses a TextureView, whose layer paint can filter the live stream
+        // without restarting the camera or allocating a bitmap for each frame.
+        val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+            liveFilter.apply(previewView, currentMatrix)
+        }
+        previewView.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
         val future = ProcessCameraProvider.getInstance(activity)
         val preview = Preview.Builder().build().apply { surfaceProvider = previewView.surfaceProvider }
         var provider: ProcessCameraProvider? = null
@@ -158,10 +183,14 @@ private fun CameraPreview(
         }, executor)
         onDispose {
             active = false
+            previewView.viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
             provider?.unbind(preview, capture)
         }
     }
-    AndroidView(factory = { previewView }, modifier = modifier.fillMaxWidth())
+    AndroidView(factory = { previewView }, modifier = modifier.fillMaxWidth(), update = {
+        liveFilter.apply(it, matrix)
+    })
+    controls()
     Button(enabled = ready && !busy, onClick = {
         setBusy(true)
         capture.targetRotation = previewView.display?.rotation ?: Surface.ROTATION_0
@@ -199,7 +228,51 @@ private fun CameraPreview(
     }) { Text(if (busy) "Đang xử lý…" else "Chụp ảnh") }
 }
 
-private enum class PhotoFilter(val label: String, val values: FloatArray) {
+private class LivePreviewFilter {
+    private var texture: TextureView? = null
+    private var appliedMatrix: FloatArray? = null
+
+    fun apply(preview: PreviewView, matrix: FloatArray) {
+        val target = findTexture(preview) ?: return
+        if (target === texture && appliedMatrix?.contentEquals(matrix) == true) return
+        target.setLayerPaint(Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(matrix) })
+        texture = target
+        appliedMatrix = matrix.copyOf()
+    }
+
+    private fun findTexture(view: View): TextureView? {
+        if (view is TextureView) return view
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                findTexture(view.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
+}
+
+internal data class PhotoFilterSettings(
+    val selected: PhotoFilter = PhotoFilter.ORIGINAL,
+    private val strengths: List<Float> = List(PhotoFilter.entries.size) { 1f }
+) {
+    val strength: Float get() = strengths[selected.ordinal]
+
+    fun select(filter: PhotoFilter) = copy(selected = filter)
+
+    fun adjust(value: Float): PhotoFilterSettings = if (selected == PhotoFilter.ORIGINAL) this else
+        copy(strengths = strengths.mapIndexed { index, old ->
+            if (index == selected.ordinal) value.coerceIn(0f, 1f) else old
+        })
+
+    companion object {
+        val Saver = listSaver<PhotoFilterSettings, Any>(
+            save = { listOf(it.selected.name) + it.strengths },
+            restore = { PhotoFilterSettings(PhotoFilter.valueOf(it.first() as String), it.drop(1).map { value -> value as Float }) }
+        )
+    }
+}
+
+internal enum class PhotoFilter(val label: String, val values: FloatArray) {
     ORIGINAL("Gốc", identityMatrix()),
     MONO("Đen trắng", floatArrayOf(
         .213f,.715f,.072f,0f,0f, .213f,.715f,.072f,0f,0f,

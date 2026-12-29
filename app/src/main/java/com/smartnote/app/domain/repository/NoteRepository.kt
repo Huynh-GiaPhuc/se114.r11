@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.Flow
 
 interface NoteRepository {
     fun observePhotos(noteId: Long): Flow<List<Pair<Long, ByteArray>>>
-    suspend fun saveWithPhotos(note: Note, categoryIds: List<Long>, photos: List<ByteArray>, removed: List<Long>)
+    suspend fun saveWithPhotos(note: Note, categoryIds: List<Long>, photos: List<ByteArray>, removed: List<Long>,
+        edits: Map<Long, ByteArray> = emptyMap())
     fun getAllActiveNotes(): Flow<List<Note>>
     fun getNoteById(id: Long): Flow<Note?>
     fun getPinnedNotes(): Flow<List<Note>>

@@ -24,13 +24,20 @@ interface NoteDao {
     @Query("DELETE FROM note_photos WHERE noteId = :noteId AND id IN (:ids)")
     suspend fun removePhotos(noteId: Long, ids: List<Long>)
 
+    @Query("UPDATE note_photos SET jpeg = :jpeg WHERE noteId = :noteId AND id = :photoId")
+    suspend fun replacePhoto(noteId: Long, photoId: Long, jpeg: ByteArray): Int
+
     @Transaction
-    suspend fun saveWithPhotos(note: NoteEntity, categoryIds: List<Long>, photos: List<ByteArray>, removed: List<Long>): Long {
+    suspend fun saveWithPhotos(note: NoteEntity, categoryIds: List<Long>, photos: List<ByteArray>, removed: List<Long>,
+        edits: Map<Long, ByteArray>): Long {
         val id = if (note.id == 0L) insertNoteWithCategories(note, categoryIds) else {
             updateNoteWithCategories(note, categoryIds)
             note.id
         }
         if (removed.isNotEmpty()) removePhotos(id, removed)
+        edits.forEach { (photoId, jpeg) ->
+            if (photoId !in removed) check(replacePhoto(id, photoId, jpeg) == 1)
+        }
         if (photos.isNotEmpty()) insertPhotos(photos.map { NotePhoto(noteId = id, jpeg = it) })
         return id
     }

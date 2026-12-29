@@ -25,6 +25,47 @@ import org.junit.runner.RunWith
 class NoteRepositoryTest {
     private lateinit var database: SmartNoteDatabase
 
+    @Test
+    fun editedImageKeepsPositionAndAppearsInPaginatedReport() = runBlocking {
+        val repository = NoteRepositoryImpl(database.noteDao, database.categoryDao, database.attachmentDao)
+        fun jpeg(color: Int): ByteArray {
+            val image = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+            image.eraseColor(color)
+            return java.io.ByteArrayOutputStream().also {
+                check(image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it))
+            }.toByteArray()
+        }
+        val blue = jpeg(android.graphics.Color.BLUE)
+        val red = jpeg(android.graphics.Color.RED)
+        repository.saveWithPhotos(Note(title = "Thực hành", content = "Kết quả\n".repeat(110)),
+            emptyList(), listOf(blue, blue), emptyList())
+        val note = repository.getAllActiveNotes().first().single()
+        val before = repository.observePhotos(note.id).first()
+        repository.saveWithPhotos(note, emptyList(), emptyList(), emptyList(), mapOf(before.first().first to red))
+        val after = repository.observePhotos(note.id).first()
+        assertEquals(before.map { it.first }, after.map { it.first })
+        assertTrue(after.first().second.contentEquals(red))
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File.createTempFile("lab", ".pdf", context.cacheDir)
+        try {
+            file.outputStream().use { writeReport(it, note, after.map { pair -> pair.second }) }
+            val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            android.graphics.pdf.PdfRenderer(fd).use { pdf ->
+                assertTrue(pdf.pageCount >= 4)
+                listOf(0, 1).forEach { index ->
+                    pdf.openPage(pdf.pageCount - 2 + index).use { page ->
+                        val pixels = android.graphics.Bitmap.createBitmap(page.width, page.height, android.graphics.Bitmap.Config.ARGB_8888)
+                        page.render(pixels, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val rgb = pixels.getPixel(290, 420)
+                        assertEquals(index == 0, android.graphics.Color.red(rgb) > android.graphics.Color.blue(rgb))
+                    }
+                }
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()

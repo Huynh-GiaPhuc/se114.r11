@@ -45,7 +45,7 @@ class NoteFlowTest {
         val title = "SafeNote ${System.currentTimeMillis()}"
         compose.onNodeWithContentDescription("Tạo ghi chú").performClick()
         compose.onNodeWithText("Tiêu đề").performTextInput(title)
-        compose.onNodeWithText("Nội dung Markdown").performTextInput("Nội dung mẫu")
+        compose.onNodeWithText("Nội dung ghi chú").performTextInput("Nội dung mẫu")
         compose.onNodeWithText("Ghim ghi chú").performScrollTo().performClick()
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForCard(title)
@@ -92,8 +92,9 @@ class NoteFlowTest {
 
         compose.onNodeWithContentDescription("Tạo ghi chú").performClick()
         compose.onNodeWithText("Tiêu đề").performTextInput(title)
-        compose.onNodeWithText("Nội dung Markdown").performTextInput("**Nội dung đậm**")
-        compose.onNodeWithText("Xem trước").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Nội dung ghi chú").performTextInput("**Nội dung đậm**")
+        compose.onNodeWithText("Xem trước").assertDoesNotExist()
+        compose.onNodeWithText("Vàng").performScrollTo().performClick()
         compose.onNodeWithText("Hồng").performScrollTo().performClick()
         compose.onNodeWithText(category).performScrollTo().performClick()
         compose.onNodeWithText("Lưu", substring = false).performClick()

@@ -80,8 +80,9 @@ class NoteBackup @Inject constructor(
         val snapshot = JSONObject(cipher.doFinal(data, nonceEnd, data.size - nonceEnd).decodeToString())
         database.withTransaction {
             val db = database.openHelper.writableDatabase
-            for (table in tables.keys.reversed()) db.execSQL("DELETE FROM $table")
-            for ((table, columns) in tables) {
+            val restored = tables.filterKeys { it != "note_templates" || snapshot.has(it) }
+            for (table in restored.keys.reversed()) db.execSQL("DELETE FROM $table")
+            for ((table, columns) in restored) {
                 val rows = if (table == "note_photos" && !snapshot.has(table)) JSONArray() else snapshot.getJSONArray(table)
                 val placeholders = columns.joinToString { "?" }
                 val statement = "INSERT INTO $table (${columns.joinToString()}) VALUES ($placeholders)"
@@ -127,7 +128,8 @@ class NoteBackup @Inject constructor(
             "categories" to listOf("id", "name", "colorHex", "iconName"),
             "note_category_cross_ref" to listOf("noteId", "categoryId"),
             "note_attachments" to listOf("id", "noteId", "filePath", "fileType", "createdAt"),
-            "note_photos" to listOf("id", "noteId", "jpeg")
+            "note_photos" to listOf("id", "noteId", "jpeg"),
+            "note_templates" to listOf("id", "name", "title", "content", "dated")
         )
     }
 }

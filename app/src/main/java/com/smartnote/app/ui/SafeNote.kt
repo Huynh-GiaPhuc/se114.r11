@@ -35,6 +35,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
@@ -329,6 +332,11 @@ private fun NoteIcon(id: Int, description: String) {
 
 @Composable
 private fun NoteDetails(activity: MainActivity, note: Note, back: () -> Unit, edit: () -> Unit) {
+    var export by remember { mutableStateOf(false) }
+    if (export) Confirmation("PDF chứa nội dung và ảnh, không có mật khẩu. Tiếp tục?", "Chọn nơi lưu", { export = false }) {
+        export = false
+        activity.exportReport(note.id)
+    }
     val photos by remember(note.id) { activity.notes.observePhotos(note.id) }.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -379,6 +387,7 @@ private fun NoteDetails(activity: MainActivity, note: Note, back: () -> Unit, ed
                 java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault()).format(java.util.Date(note.updatedAt))
             }
             Text(date, style = MaterialTheme.typography.labelMedium, color = colors.tertiary)
+            OutlinedButton(onClick = { export = true }, enabled = !busy) { Text("Xuất PDF có ảnh") }
             Spacer(Modifier.height(12.dp))
             Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary, style = MaterialTheme.typography.titleLarge)
             if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name }, style = MaterialTheme.typography.labelMedium)
@@ -420,19 +429,33 @@ private fun MainActivity.shareNote(title: String, content: String) {
 private fun Editor(activity: MainActivity, note: Note, categories: List<Category>, back: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val draftPhotos = viewModel { NotePhotoDraft() }
+    val templateState = rememberSaveableStateHolder()
     val savedPhotos by remember(note.id) { activity.notes.observePhotos(note.id) }.collectAsState(emptyList())
     var cameraOpen by rememberSaveable { mutableStateOf(false) }
     var title by rememberSaveable(note.id) { mutableStateOf(note.title) }
-    var body by rememberSaveable(note.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(note.content)) }
+    val initial = remember(note.id) { StyledBody.read(note.content) }
+    var body by rememberSaveable(note.id, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(initial.text)) }
+    var masks by rememberSaveable(note.id) { mutableStateOf(initial.masks) }
+    var active by rememberSaveable(note.id) { mutableIntStateOf(0) }
+    val styled = remember(body.text,masks) { StyledBody(body.text,masks) }
+    fun updateBody(next: TextFieldValue) {
+        if (body.text == next.text && body.selection != next.selection) {
+            active = masks.getOrNull(if (next.selection.collapsed) next.selection.start-1 else next.selection.min)?.code ?: 0
+        }
+        // Multiple IME callbacks can arrive before Compose renders another frame.
+        val updated = continueList(body, next)
+        masks = StyledBody(body.text, masks).edit(body,updated,if (updated === next) active else 0)
+        body = updated
+    }
     var color by rememberSaveable(note.id) { mutableStateOf(note.colorHex) }
     var pinned by rememberSaveable(note.id) { mutableStateOf(note.isPinned) }
     var selected by rememberSaveable(note.id) { mutableStateOf(ArrayList(note.categories.map { it.id })) }
     var busy by remember { mutableStateOf(false) }
     var discard by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val dirty = title != note.title || body.text != note.content || color != note.colorHex ||
+    val dirty = title != note.title || styled != initial || color != note.colorHex ||
         pinned != note.isPinned || selected.toSet() != note.categories.map { it.id }.toSet() ||
-        draftPhotos.newPhotos.isNotEmpty() || draftPhotos.removed.isNotEmpty()
+        draftPhotos.newPhotos.isNotEmpty() || draftPhotos.removed.isNotEmpty() || draftPhotos.edits.isNotEmpty()
     val pickedPhoto by activity.pickedNotePhoto
     LaunchedEffect(pickedPhoto) {
         val uri = pickedPhoto ?: return@LaunchedEffect
@@ -448,6 +471,21 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
         } finally {
             busy = false
         }
+    }
+    var editing by remember { mutableStateOf<Pair<Long?, ByteArray>?>(null) }
+    val target = editing
+    if (target != null) {
+        AnnotatePhoto(target.second, { editing = null }) { bytes ->
+            val id = target.first
+            if (id != null) {
+                draftPhotos.edits[id] = bytes
+            } else {
+                val index = draftPhotos.newPhotos.indexOf(target.second)
+                if (index >= 0) draftPhotos.newPhotos[index] = bytes
+            }
+            editing = null
+        }
+        return
     }
     if (cameraOpen) {
         NoteCamera(activity, onClose = { cameraOpen = false }) {
@@ -465,11 +503,11 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
             busy = true
             scope.launch(Dispatchers.Main.immediate) {
                 try {
-                    val draft = note.copy(title = title.trim(), content = body.text, colorHex = color, isPinned = pinned, updatedAt = System.currentTimeMillis())
+                    val draft = note.copy(title = title.trim(), content = if (styled == initial) note.content else styled.encode(), colorHex = color, isPinned = pinned, updatedAt = System.currentTimeMillis())
                     val ids = selected.filter { id -> categories.any { it.id == id } }
                     activity.notes.saveWithPhotos(
                         draft.copy(createdAt = draft.createdAt.takeIf { it != 0L } ?: draft.updatedAt),
-                        ids, draftPhotos.newPhotos.toList(), draftPhotos.removed.toList()
+                        ids, draftPhotos.newPhotos.toList(), draftPhotos.removed.toList(), draftPhotos.edits.toMap()
                     )
                     back()
                 } catch (error: CancellationException) {
@@ -484,62 +522,59 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     }) {
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Tiêu đề") }, singleLine = true)
+            templateState.SaveableStateProvider(note.id) {
+                TemplateBar(activity.templates, title, styled, note.id == 0L) { newTitle, value ->
+                    title = newTitle
+                    val cursor = value.text.indexOf('\n').takeIf { it >= 0 } ?: value.text.length
+                    body = TextFieldValue(value.text, TextRange(cursor))
+                    masks = value.masks
+                    active = 0
+                }
+            }
+            val visiblePhotos = savedPhotos.filter { it.first !in draftPhotos.removed }
+            val assistantPhotos = visiblePhotos.map { (id, jpeg) -> draftPhotos.edits[id] ?: jpeg } + draftPhotos.newPhotos
+            AssistantTools(body.text, assistantPhotos, !busy) { value, replace ->
+                val append = !replace && body.text.isNotBlank()
+                val prefix = if (append) body.text + "\n\n" else ""
+                val next = prefix + value
+                masks = (if (append) masks else "") + "\u0000".repeat(next.length - if (append) body.text.length else 0)
+                body = TextFieldValue(next, TextRange(next.length))
+                active = 0
+            }
+            val bodyFocus = remember { FocusRequester() }
+            val keyboard = LocalSoftwareKeyboardController.current
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val formattingOptions = listOf(
-                    Triple("Đậm", "**", "**"),
-                    Triple("Nghiêng", "_", "_"),
-                    Triple("Gạch chân", "<u>", "</u>"),
-                    Triple("Gạch ngang", "~~", "~~"),
-                    Triple("Mã", "`", "`"),
-                    Triple("Đầu dòng", "- ", ""),
-                    Triple("Số", "1. ", ""),
-                    Triple("Checklist", "- [ ] ", "")
-                )
-                formattingOptions.forEach { (label, prefix, suffix) ->
-                    val isBlock = suffix.isEmpty()
-                    OutlinedButton(onClick = {
-                        val start = body.selection.min
-                        val end = body.selection.max
-                        val text = body.text
-                        if (isBlock) {
-                            val lineStart = text.lastIndexOf('\n', maxOf(0, start - 1)).let { if (it == -1) 0 else it + 1 }
-                            val newText = text.substring(0, lineStart) + prefix + text.substring(lineStart)
-                            body = TextFieldValue(newText, TextRange(start + prefix.length))
-                        } else {
-                            val selectedText = text.substring(start, end)
-                            val newText = text.replaceRange(start, end, prefix + selectedText + suffix)
-                            val newCursor = if (start == end) start + prefix.length else end + prefix.length + suffix.length
-                            body = TextFieldValue(newText, TextRange(newCursor))
+                typeTools.forEachIndexed { index,label ->
+                    val bit = 1 shl index
+                    val enabled = active and bit != 0
+                    FilterChip(selected = enabled, label = { Text(label) }, onClick = {
+                        active = active xor bit
+                        if (!body.selection.collapsed) {
+                            val start = body.selection.min
+                            val end = body.selection.max
+                            val updated = masks.toCharArray()
+                            for (i in start until end) {
+                                val old = updated[i].code
+                                updated[i] = (if (enabled) old and bit.inv() else old or bit).toChar()
+                            }
+                            masks = updated.concatToString()
                         }
-                    }) { Text(label) }
+                        bodyFocus.requestFocus()
+                        keyboard?.show()
+                    })
                 }
             }
-            OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth(), label = { Text("Nội dung ghi chú") }, minLines = 5)
-            if (body.text.isNotBlank()) {
-                Text("Xem trước", style = MaterialTheme.typography.labelLarge)
-                val progress = remember(body.text) { calculateChecklistProgress(body.text) }
-                if (progress.total > 0) {
-                    LinearProgressIndicator(
-                        progress = { progress.percentage },
-                        modifier = Modifier.fillMaxWidth().height(6.dp),
-                        color = colors.primary,
-                        trackColor = colors.surfaceVariant
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Đã hoàn thành ${progress.completed}/${progress.total} (${(progress.percentage * 100).toInt()}%)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.tertiary
-                    )
-                    Spacer(Modifier.height(4.dp))
+            val transformation = remember(styled) {
+                val rendered = styled.display()
+                VisualTransformation { input ->
+                    TransformedText(if (input.text == rendered.text) rendered else input, OffsetMapping.Identity)
                 }
-                Text(formatNote(body.text))
             }
+            OutlinedTextField(body, ::updateBody, Modifier.fillMaxWidth().focusRequester(bodyFocus), label = { Text("Nội dung ghi chú") },
+                visualTransformation = transformation, minLines = 5)
             Text("Màu ghi chú", style = MaterialTheme.typography.titleSmall)
             var colorExpanded by remember { mutableStateOf(false) }
             val currentColorName = colorNames.getOrNull(noteColors.indexOf(color)) ?: "Vàng"
@@ -596,7 +631,6 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                 }, label = { Text(category.name) })
             }
             FilterChip(pinned, { pinned = !pinned }, label = { Text("Ghim ghi chú") })
-            val visiblePhotos = savedPhotos.filter { it.first !in draftPhotos.removed }
             OutlinedButton(
                 enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
                 onClick = { cameraOpen = true }
@@ -605,21 +639,24 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                 enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
                 onClick = activity::pickNotePhoto
             ) { Text("Chọn ảnh đính kèm") }
-            visiblePhotos.forEach { (id, jpeg) ->
+            visiblePhotos.forEach { (id, original) ->
+                val jpeg = draftPhotos.edits[id] ?: original
                 key(id) {
                     NotePhotoPreview(jpeg)
+                    OutlinedButton(enabled = !busy, onClick = { editing = id to jpeg }) { Text("Khoanh vùng và chú thích") }
                     TextButton(enabled = !busy, onClick = { draftPhotos.removed.add(id) }) { Text("Gỡ ảnh") }
                 }
             }
             draftPhotos.newPhotos.forEach { jpeg ->
                 key(jpeg) {
                     NotePhotoPreview(jpeg)
+                    OutlinedButton(enabled = !busy, onClick = { editing = null to jpeg }) { Text("Khoanh vùng và chú thích") }
                     TextButton(enabled = !busy, onClick = { draftPhotos.newPhotos.remove(jpeg) }) { Text("Gỡ ảnh") }
                 }
             }
             if (title.isNotBlank() || body.text.isNotBlank()) TextButton(onClick = {
                 val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, listOf(title, formatNote(body.text).text).filter { it.isNotBlank() }.joinToString("\n\n"))
+                    .putExtra(Intent.EXTRA_TEXT, listOf(title, formatNote(styled.encode()).text).filter { it.isNotBlank() }.joinToString("\n\n"))
                 activity.startActivity(Intent.createChooser(intent, "Chia sẻ ghi chú"))
             }) { Text("Chia sẻ") }
             if (note.id != 0L) TextButton(enabled = !busy, onClick = {
@@ -656,6 +693,7 @@ internal fun calculateChecklistProgress(text: String): ChecklistProgress {
 }
 
 internal class NotePhotoDraft : ViewModel() {
+    val edits = androidx.compose.runtime.mutableStateMapOf<Long, ByteArray>()
     val newPhotos = mutableStateListOf<ByteArray>()
     val removed = mutableStateListOf<Long>()
 }
@@ -681,7 +719,7 @@ internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString 
                     append("☑ ")
                     val content = trimmed.removePrefix("- [x] ").removePrefix("- [X] ")
                     pushStyle(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough))
-                    appendInlineFormatting(content)
+                    append(StyledBody.read(content).display())
                     pop()
                     pop()
                     null
@@ -706,30 +744,10 @@ internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString 
                 else -> trimmed
             }
             if (contentLine != null) {
-                appendInlineFormatting(contentLine)
+                append(StyledBody.read(contentLine).display())
             }
         }
     }
-
-private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineFormatting(text: String) {
-    val pattern = Regex("""\*\*([^\r\n]+?)\*\*|(?<![\p{L}\p{N}_])_([^_\r\n]+)_(?![\p{L}\p{N}_])|<u>([^\r\n]+?)<\/u>|~~([^\r\n]+?)~~|`([^`\r\n]+)`""")
-    var offset = 0
-    for (match in pattern.findAll(text)) {
-        append(text.substring(offset, match.range.first))
-        val style = when {
-            match.groups[1] != null -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            match.groups[2] != null -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
-            match.groups[3] != null -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
-            match.groups[4] != null -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
-            else -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-        }
-        pushStyle(style)
-        append(match.groupValues.drop(1).first { it.isNotEmpty() })
-        pop()
-        offset = match.range.last + 1
-    }
-    append(text.substring(offset))
-}
 
 private fun MainActivity.message(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
