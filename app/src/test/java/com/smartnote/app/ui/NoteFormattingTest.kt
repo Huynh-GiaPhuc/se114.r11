@@ -5,8 +5,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 
 class NoteFormattingTest {
     private fun enter(text: String, at: Int = text.length): TextFieldValue =

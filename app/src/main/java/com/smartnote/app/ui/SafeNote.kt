@@ -578,44 +578,6 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     BackHandler(onBack = leave)
     if (discard) Confirmation("Bỏ thay đổi?", "Bỏ thay đổi", { discard = false }, back)
 
-    val onBodyChange: (TextFieldValue) -> Unit = { newBody ->
-        val oldText = body.annotatedString.text
-        val newText = newBody.annotatedString.text
-        val oldSelection = body.selection
-        val newSelection = newBody.selection
-
-        if (oldText != newText) {
-            val diff = newText.length - oldText.length
-            if (diff > 0 && activePendingStyles.isNotEmpty()) {
-                val insertedStart = oldSelection.min
-                val insertedEnd = insertedStart + diff
-                val builder = androidx.compose.ui.text.AnnotatedString.Builder(newBody.annotatedString)
-                activePendingStyles.forEach { style ->
-                    val targetStyle = when (style) {
-                        InlineStyle.BOLD -> androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        InlineStyle.ITALIC -> androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
-                        InlineStyle.UNDERLINE -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
-                        InlineStyle.STRIKETHROUGH -> androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)
-                        InlineStyle.MONOSPACE -> androidx.compose.ui.text.SpanStyle(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
-                    }
-                    builder.addStyle(targetStyle, insertedStart, insertedEnd)
-                }
-                body = newBody.copy(annotatedString = builder.toAnnotatedString())
-            } else {
-                body = newBody
-            }
-        } else {
-            body = newBody
-            if (newSelection.min == newSelection.max) {
-                val cursor = newSelection.min
-                val checkPos = if (cursor > 0) cursor - 1 else 0
-                if (newText.isNotEmpty() && checkPos < newText.length) {
-                    activePendingStyles = getStylesFromAnnotatedString(newBody.annotatedString, checkPos)
-                }
-            }
-        }
-    }
-
     Screen(if (note.id == 0L) "Ghi chú mới" else "Ghi chú", leave, actions = {
         TextButton(enabled = !busy && (title.isNotBlank() || body.text.isNotBlank() ||
             draftPhotos.newPhotos.isNotEmpty() || savedPhotos.any { it.first !in draftPhotos.removed }), onClick = {
@@ -1060,10 +1022,7 @@ internal fun formatNote(text: String): androidx.compose.ui.text.AnnotatedString 
                         append(markdownToAnnotatedString(trimmed))
                     }
                 }
-                else -> trimmed
-            }
-            if (contentLine != null) {
-                append(StyledBody.read(contentLine).display())
+                else -> append(StyledBody.read(trimmed).display())
             }
         }
     }
