@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "SmartNote"
 include(":app")
+include(":localchat")

@@ -34,6 +34,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.Modifier
@@ -59,6 +61,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.smartnote.app.domain.model.Category
 import com.smartnote.app.domain.model.Note
 import com.smartnote.app.MainActivity
+import com.smartnote.app.NoteAlarm
+import com.smartnote.app.ReminderTime
+import com.smartnote.app.AlarmPrompt
 import com.smartnote.app.R
 import com.smartnote.app.ui.theme.SmartNoteTheme
 import kotlinx.coroutines.CancellationException
@@ -117,6 +122,7 @@ fun SafeNote(activity: MainActivity) {
     SmartNoteTheme(darkTheme = darkTheme, dynamicColor = false) {
         Surface(Modifier.fillMaxSize()) {
             if (unlocked) {
+                AlarmPrompt(activity)
                 navigationState.SaveableStateProvider("notes") {
                     NotesNavigation(activity, theme.orEmpty(), biometricAvailable) {
                         theme = it
@@ -131,6 +137,8 @@ fun SafeNote(activity: MainActivity) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
+                    BrandMark(68)
+                    Spacer(Modifier.height(16.dp))
                     Text("SafeNote", style = MaterialTheme.typography.headlineLarge)
                     Text("Nhập PIN để mở sổ ghi chú")
                     Spacer(Modifier.height(16.dp))
@@ -222,7 +230,7 @@ private fun Screen(
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    if (back != null) TextButton(onClick = back) { Text("Quay lại") }
+                    if (back != null) IconButton(onClick = back) { NoteIcon(R.drawable.ic_back, "Quay lại") }
                 },
                 actions = actions
             )
@@ -257,40 +265,38 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
             noteToTrash = null
             scope.launch(Dispatchers.Main.immediate) {
                 activity.perform("Không chuyển được ghi chú") {
-                    activity.notes.moveNoteToTrash(note.id)
+                    activity.trash(note.id)
                 }
             }
         }
     }
 
     Scaffold(floatingActionButton = {
-        FloatingActionButton(onClick = { open(0) }, containerColor = colors.tertiaryContainer) {
-            NoteIcon(R.drawable.ic_add, "Tạo ghi chú")
-        }
+        ExtendedFloatingActionButton(onClick = { open(0) }, containerColor = colors.primary,
+            contentColor = colors.onPrimary, icon = { Icon(painterResource(R.drawable.ic_add), null) },
+            text = { Text("Tạo ghi chú") })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-            Spacer(Modifier.height(16.dp))
-            Surface(color = colors.surfaceVariant, shape = RoundedCornerShape(24.dp)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                BrandMark(38)
+                Text("SafeNote", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = { grid = !grid }) {
+                    NoteIcon(if (grid) R.drawable.ic_list else R.drawable.ic_grid, if (grid) "Chế độ danh sách" else "Chế độ lưới")
+                }
                     Box {
                         IconButton(onClick = { menu = true }) { NoteIcon(R.drawable.ic_menu, "Menu") }
                         DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (grid) "Chế độ danh sách" else "Chế độ lưới") },
-                                onClick = { grid = !grid; menu = false }
-                            )
                             listOf("Danh mục" to "categories", "Thùng rác" to "trash", "Cài đặt" to "settings").forEach { (label, route) ->
                                 DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; navigate(route) })
                             }
-                            if (categories.isNotEmpty()) {
-                                HorizontalDivider()
-                                DropdownMenuItem(text = { Text("Tất cả ghi chú") }, onClick = { categoryId = null; menu = false })
-                                categories.forEach { category ->
-                                    DropdownMenuItem(text = { Text(category.name) }, onClick = { categoryId = category.id; menu = false })
-                                }
-                            }
+
                         }
                     }
+
+            }
+            Surface(color = colors.surfaceVariant, shape = RoundedCornerShape(18.dp)) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { focus.requestFocus(); keyboard?.show() }) { NoteIcon(R.drawable.ic_search, "Tìm kiếm") }
                     BasicTextField(
                         value = query, onValueChange = { query = it },
                         modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Tìm ghi chú" },
@@ -299,21 +305,39 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
                         cursorBrush = SolidColor(colors.tertiary),
                         decorationBox = { field ->
                             Box {
-                                if (query.isEmpty()) Text("SafeNote", color = colors.tertiary)
+                                if (query.isEmpty()) Text("Tìm ghi chú", color = colors.onSurfaceVariant)
                                 field()
                             }
                         }
                     )
-                    IconButton(onClick = { focus.requestFocus(); keyboard?.show() }) { NoteIcon(R.drawable.ic_search, "Tìm kiếm") }
+                    if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("Xóa") }
                 }
             }
-            if (activeCategory != null) {
-                FilterChip(true, { categoryId = null }, label = { Text("${activeCategory.name} ×") })
+            if (categories.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(activeCategory == null, { categoryId = null }, label = { Text("Tất cả") })
+                categories.forEach { item ->
+                    FilterChip(item.id == activeCategory?.id, { categoryId = item.id }, label = { Text(item.name) })
+                }
             }
-            if (visible.isEmpty()) Text("Chưa có ghi chú phù hợp", Modifier.padding(vertical = 24.dp))
+            if (visible.isEmpty()) {
+                val filtered = query.isNotEmpty() || activeCategory != null
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(top = 48.dp, bottom = 96.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (filtered) Icon(painterResource(R.drawable.ic_search), null, Modifier.size(44.dp), tint = colors.primary)
+                    else androidx.compose.foundation.Image(painterResource(R.drawable.empty_notebook), null, Modifier.size(148.dp))
+                    Text(if (filtered) "Không tìm thấy ghi chú" else "Trang đầu tiên của bạn", style = MaterialTheme.typography.titleLarge)
+                    if (filtered) TextButton(onClick = { query = ""; categoryId = null }) { Text("Xem tất cả ghi chú") }
+                    else Text("Nhấn Tạo ghi chú để viết, chụp ảnh hoặc ghi lại bài giảng.", color = colors.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(max = 264.dp))
+                }
+            } else Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (query.isBlank()) "Ghi chú" else "Kết quả", style = MaterialTheme.typography.titleMedium)
+                Text("  ${visible.size}", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
             LazyVerticalGrid(
                 columns = if (grid) GridCells.Adaptive(156.dp) else GridCells.Fixed(1),
-                contentPadding = PaddingValues(top = 32.dp, bottom = 88.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -329,16 +353,17 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
                                     onClick = { open(note.id) },
                                     onLongClick = { cardMenuExpanded = true }
                                 ),
-                            colors = CardDefaults.outlinedCardColors(containerColor = colors.surfaceVariant),
-                            border = BorderStroke(1.dp, colors.outline)
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.outlinedCardColors(containerColor = lerp(colors.surface,accent,if (colors.surface.luminance() < 0.5f) 0.13f else 0.56f), contentColor = colors.onSurface),
+                            border = BorderStroke(1.dp, colors.onSurface.copy(alpha = 0.055f))
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Box(Modifier.size(8.dp).background(accent, CircleShape))
-                                    Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary,
-                                        style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (note.isPinned) Icon(painterResource(R.drawable.ic_bookmark_filled), "Đã ghim", Modifier.size(18.dp), tint = colors.primary)
+                                    Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.onSurface,
+                                        style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
-                                if (note.isPinned) Text("Đã ghim", style = MaterialTheme.typography.labelMedium)
+
                                 if (note.content.isNotBlank()) {
                                     val progress = remember(note.content) { calculateChecklistProgress(note.content) }
                                     if (progress.total > 0) {
@@ -349,8 +374,9 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
                                             trackColor = colors.surfaceVariant
                                         )
                                     }
-                                    Text(formatNote(note.content), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    Text(formatNote(note.content), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface.copy(alpha = .8f), maxLines = if (grid) 4 else 2, overflow = TextOverflow.Ellipsis)
                                 }
+                                Text(remember(note.updatedAt) { java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault()).format(java.util.Date(note.updatedAt)) }, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                                 if (note.categories.isNotEmpty()) Text(note.categories.joinToString(" · ") { it.name },
                                     style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
@@ -418,6 +444,13 @@ private fun Home(activity: MainActivity, categories: List<Category>, open: (Long
 }
 
 @Composable
+private fun BrandMark(size: Int) {
+    Surface(shape = RoundedCornerShape(28)) {
+        androidx.compose.foundation.Image(painterResource(R.drawable.ic_safenote),null,Modifier.size(size.dp))
+    }
+}
+
+@Composable
 private fun NoteIcon(id: Int, description: String) {
     Icon(painterResource(id), contentDescription = description)
 }
@@ -440,7 +473,7 @@ private fun NoteDetails(activity: MainActivity, note: Note, back: () -> Unit, ed
             busy = true
             scope.launch(Dispatchers.Main.immediate) {
                 try {
-                    if (activity.perform("Không chuyển được ghi chú") { activity.notes.moveNoteToTrash(note.id) }) back()
+                    if (activity.perform("Không chuyển được ghi chú") { activity.trash(note.id) }) back()
                 } finally { busy = false }
             }
         }
@@ -479,6 +512,12 @@ private fun NoteDetails(activity: MainActivity, note: Note, back: () -> Unit, ed
                 java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault()).format(java.util.Date(note.updatedAt))
             }
             Text(date, style = MaterialTheme.typography.labelMedium, color = colors.tertiary)
+            var alarm by remember(note.id) { mutableLongStateOf(NoteAlarm.time(activity,note.id)) }
+            if (alarm > System.currentTimeMillis()) {
+                TextButton(onClick = { NoteAlarm.cancel(activity,note.id); alarm = 0 }) {
+                    Text("Hủy báo thức " + java.time.Instant.ofEpochMilli(alarm).atZone(java.time.ZoneId.systemDefault()).format(NoteAlarm.format))
+                }
+            }
             OutlinedButton(onClick = { export = true }, enabled = !busy) { Text("Xuất PDF có ảnh") }
             Spacer(Modifier.height(12.dp))
             Text(note.title.ifBlank { "Không tiêu đề" }, color = colors.tertiary, style = MaterialTheme.typography.titleLarge)
@@ -631,17 +670,26 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
     if (discard) Confirmation("Bỏ thay đổi?", "Bỏ thay đổi", { discard = false }, back)
 
     Screen(if (note.id == 0L) "Ghi chú mới" else "Ghi chú", leave, actions = {
-        TextButton(enabled = !busy && (title.isNotBlank() || body.text.isNotBlank() ||
+        Button(enabled = !busy && (title.isNotBlank() || body.text.isNotBlank() ||
             draftPhotos.newPhotos.isNotEmpty() || savedPhotos.any { it.first !in draftPhotos.removed }), onClick = {
             busy = true
             scope.launch(Dispatchers.Main.immediate) {
                 try {
                     val draft = note.copy(title = title.trim(), content = if (styled == initial) note.content else styled.encode(), colorHex = color, isPinned = pinned, updatedAt = System.currentTimeMillis())
                     val ids = selected.filter { id -> categories.any { it.id == id } }
-                    activity.notes.saveWithPhotos(
+                    val savedId = activity.notes.saveWithPhotos(
                         draft.copy(createdAt = draft.createdAt.takeIf { it != 0L } ?: draft.updatedAt),
                         ids, draftPhotos.newPhotos.toList(), draftPhotos.removed.toList(), draftPhotos.edits.toMap()
                     )
+                    val at = ReminderTime.detect(title+"\n"+body.text)?.atZone(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
+                    val old = NoteAlarm.time(activity,savedId)
+                    if (old != at) {
+                        if (old > 0) {
+                            NoteAlarm.cancel(activity,savedId)
+                            activity.message("Đã hủy báo thức cũ vì lịch thay đổi")
+                        }
+                        if (at != null) activity.pendingReminder.value = savedId to at
+                    }
                     back()
                 } catch (error: CancellationException) {
                     throw error
@@ -654,30 +702,17 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
         }) { Text("Lưu") }
     }) {
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Tiêu đề") }, singleLine = true)
-            templateState.SaveableStateProvider(note.id) {
-                TemplateBar(activity.templates, title, styled, note.id == 0L) { newTitle, value ->
-                    title = newTitle
-                    val cursor = value.text.indexOf('\n').takeIf { it >= 0 } ?: value.text.length
-                    body = TextFieldValue(value.text, TextRange(cursor))
-                    masks = value.masks
-                    active = 0
-                }
-            }
-            val visiblePhotos = savedPhotos.filter { it.first !in draftPhotos.removed }
-            val assistantPhotos = visiblePhotos.map { (id, jpeg) -> draftPhotos.edits[id] ?: jpeg } + draftPhotos.newPhotos
-            AssistantTools(body.text, assistantPhotos, !busy) { value, replace ->
-                val append = !replace && body.text.isNotBlank()
-                val prefix = if (append) body.text + "\n\n" else ""
-                val next = prefix + value
-                masks = (if (append) masks else "") + "\u0000".repeat(next.length - if (append) body.text.length else 0)
-                body = TextFieldValue(next, TextRange(next.length))
-                active = 0
-            }
+            val palette = MaterialTheme.colorScheme
+            val paper = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent)
+            TextField(title, { title = it }, Modifier.fillMaxWidth(), placeholder = {
+                Text("Tiêu đề", style = MaterialTheme.typography.headlineLarge)
+            }, textStyle = MaterialTheme.typography.headlineLarge, singleLine = true, colors = paper)
             val bodyFocus = remember { FocusRequester() }
             val keyboard = LocalSoftwareKeyboardController.current
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth().background(palette.surfaceVariant, RoundedCornerShape(16.dp)).padding(horizontal = 10.dp).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 typeTools.forEachIndexed { index,label ->
@@ -706,8 +741,107 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                     TransformedText(if (input.text == rendered.text) rendered else input, OffsetMapping.Identity)
                 }
             }
-            OutlinedTextField(body, ::updateBody, Modifier.fillMaxWidth().focusRequester(bodyFocus), label = { Text("Nội dung ghi chú") },
-                visualTransformation = transformation, minLines = 5)
+            TextField(body, ::updateBody, Modifier.fillMaxWidth().focusRequester(bodyFocus),
+                placeholder = { Text("Nội dung ghi chú") }, colors = paper, textStyle = MaterialTheme.typography.bodyLarge,
+                visualTransformation = transformation, minLines = 6)
+            HorizontalDivider()
+            Text("Mẫu ghi chú", style = MaterialTheme.typography.titleMedium)
+            templateState.SaveableStateProvider(note.id) {
+                TemplateBar(activity.templates, title, styled, note.id == 0L) { newTitle, value ->
+                    title = newTitle
+                    val cursor = value.text.indexOf('\n').takeIf { it >= 0 } ?: value.text.length
+                    body = TextFieldValue(value.text, TextRange(cursor))
+                    masks = value.masks
+                    active = 0
+                }
+            }
+            val visiblePhotos = savedPhotos.filter { it.first !in draftPhotos.removed }
+            val assistantPhotos = visiblePhotos.map { (id, jpeg) -> draftPhotos.edits[id] ?: jpeg } + draftPhotos.newPhotos
+            HorizontalDivider()
+            Text("Ảnh đính kèm", style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(modifier = Modifier.weight(1f),
+                enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
+                onClick = { cameraOpen = true }
+            ) { Text("Chụp ảnh") }
+            OutlinedButton(modifier = Modifier.weight(1f),
+                enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
+                onClick = activity::pickNotePhoto
+            ) { Text("Chọn ảnh") }
+            }
+            visiblePhotos.forEach { (id, original) ->
+                val jpeg = draftPhotos.edits[id] ?: original
+                key(id) {
+                    NotePhotoPreview(jpeg)
+                    OutlinedButton(enabled = !busy, onClick = { editing = id to jpeg }) { Text("Khoanh vùng và chú thích") }
+                    TextButton(enabled = !busy, onClick = { draftPhotos.removed.add(id) }) { Text("Gỡ ảnh") }
+                }
+            }
+            draftPhotos.newPhotos.forEach { jpeg ->
+                key(jpeg) {
+                    NotePhotoPreview(jpeg)
+                    OutlinedButton(enabled = !busy, onClick = { editing = null to jpeg }) { Text("Khoanh vùng và chú thích") }
+                    TextButton(enabled = !busy, onClick = { draftPhotos.newPhotos.remove(jpeg) }) { Text("Gỡ ảnh") }
+                }
+            }
+            Text("Công cụ học tập", style = MaterialTheme.typography.titleMedium)
+            LectureTool(assistantPhotos, !busy) { value ->
+                val addition = (if (body.text.isBlank()) "" else "\n\n") + value
+                masks += "\u0000".repeat(addition.length)
+                body = TextFieldValue(body.text + addition, TextRange(body.text.length + addition.length))
+                active = 0
+            }
+            AssistantTools(body.text, assistantPhotos, !busy) { value, replace ->
+                val append = !replace && body.text.isNotBlank()
+                val prefix = if (append) body.text + "\n\n" else ""
+                val next = prefix + value
+                masks = (if (append) masks else "") + "\u0000".repeat(next.length - if (append) body.text.length else 0)
+                body = TextFieldValue(next, TextRange(next.length))
+                active = 0
+            }
+            var voiceOpen by rememberSaveable { mutableStateOf(false) }
+            var organizeOpen by rememberSaveable { mutableStateOf(false) }
+            HorizontalDivider()
+            EditorSection("Nhập bằng giọng nói", voiceOpen) { voiceOpen = !voiceOpen }
+            if (voiceOpen) {
+            ExposedDropdownMenuBox(
+                expanded = speechLanguageExpanded,
+                onExpandedChange = { speechLanguageExpanded = it },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = speechLanguages.firstOrNull { it.second == speechLanguageTag }?.first ?: "Tiếng Việt",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Ngôn ngữ nhận dạng") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = speechLanguageExpanded) },
+                    modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                )
+                ExposedDropdownMenu(
+                    expanded = speechLanguageExpanded,
+                    onDismissRequest = { speechLanguageExpanded = false }
+                ) {
+                    speechLanguages.forEach { (label, languageTag) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                speechLanguageTag = languageTag
+                                speechLanguageExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            ) { Text("Bắt đầu nói") }
+            }
+            HorizontalDivider()
+            EditorSection("Màu, danh mục và ghim", organizeOpen) { organizeOpen = !organizeOpen }
+            if (organizeOpen) {
             Text("Màu ghi chú", style = MaterialTheme.typography.titleSmall)
             var colorExpanded by remember { mutableStateOf(false) }
             val currentColorName = colorNames.getOrNull(noteColors.indexOf(color)) ?: "Vàng"
@@ -764,63 +898,8 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                 }, label = { Text(category.name) })
             }
             FilterChip(pinned, { pinned = !pinned }, label = { Text("Ghim ghi chú") })
-            ExposedDropdownMenuBox(
-                expanded = speechLanguageExpanded,
-                onExpandedChange = { speechLanguageExpanded = it },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                OutlinedTextField(
-                    value = speechLanguages.firstOrNull { it.second == speechLanguageTag }?.first ?: "Tiếng Việt",
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Ngôn ngữ nhận dạng") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = speechLanguageExpanded) },
-                    modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
-                )
-                ExposedDropdownMenu(
-                    expanded = speechLanguageExpanded,
-                    onDismissRequest = { speechLanguageExpanded = false }
-                ) {
-                    speechLanguages.forEach { (label, languageTag) ->
-                        DropdownMenuItem(
-                            text = { Text(label) },
-                            onClick = {
-                                speechLanguageTag = languageTag
-                                speechLanguageExpanded = false
-                            }
-                        )
-                    }
-                }
             }
-            OutlinedButton(
-                enabled = !busy,
-                onClick = {
-                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
-            ) { Text("🎙️ Nhập bằng giọng nói") }
-            OutlinedButton(
-                enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
-                onClick = { cameraOpen = true }
-            ) { Text("Chụp ảnh đính kèm") }
-            OutlinedButton(
-                enabled = !busy && visiblePhotos.size + draftPhotos.newPhotos.size < 5,
-                onClick = activity::pickNotePhoto
-            ) { Text("Chọn ảnh đính kèm") }
-            visiblePhotos.forEach { (id, original) ->
-                val jpeg = draftPhotos.edits[id] ?: original
-                key(id) {
-                    NotePhotoPreview(jpeg)
-                    OutlinedButton(enabled = !busy, onClick = { editing = id to jpeg }) { Text("Khoanh vùng và chú thích") }
-                    TextButton(enabled = !busy, onClick = { draftPhotos.removed.add(id) }) { Text("Gỡ ảnh") }
-                }
-            }
-            draftPhotos.newPhotos.forEach { jpeg ->
-                key(jpeg) {
-                    NotePhotoPreview(jpeg)
-                    OutlinedButton(enabled = !busy, onClick = { editing = null to jpeg }) { Text("Khoanh vùng và chú thích") }
-                    TextButton(enabled = !busy, onClick = { draftPhotos.newPhotos.remove(jpeg) }) { Text("Gỡ ảnh") }
-                }
-            }
+            HorizontalDivider()
             if (title.isNotBlank() || body.text.isNotBlank()) TextButton(onClick = {
                 val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, listOf(title, formatNote(styled.encode()).text).filter { it.isNotBlank() }.joinToString("\n\n"))
@@ -830,13 +909,21 @@ private fun Editor(activity: MainActivity, note: Note, categories: List<Category
                 busy = true
                 scope.launch(Dispatchers.Main.immediate) {
                     try {
-                        if (activity.perform("Không chuyển được ghi chú vào thùng rác") { activity.notes.moveNoteToTrash(note.id) }) back()
+                        if (activity.perform("Không chuyển được ghi chú vào thùng rác") { activity.trash(note.id) }) back()
                     } finally {
                         busy = false
                     }
                 }
             }) { Text("Chuyển vào thùng rác") }
         }
+    }
+}
+
+@Composable
+private fun EditorSection(label: String, open: Boolean, toggle: () -> Unit) {
+    TextButton(onClick = toggle, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text(if (open) "Thu gọn" else "Mở")
     }
 }
 
@@ -1339,7 +1426,10 @@ private fun BackupSettings(activity: MainActivity) {
                             val failure = if (restore) "Không thể khôi phục. Hãy kiểm tra tệp và mật khẩu."
                                 else "Không thể ghi bản sao lưu"
                             if (activity.perform(failure) {
-                                    if (restore) activity.backup.restoreFrom(uri, enteredPassword)
+                                    if (restore) {
+                                        activity.backup.restoreFrom(uri, enteredPassword)
+                                        NoteAlarm.clear(activity)
+                                    }
                                     else activity.backup.exportTo(uri, enteredPassword)
                                 }) {
                                 activity.message(if (restore) "Đã khôi phục dữ liệu" else "Đã tạo bản sao lưu")

@@ -65,6 +65,47 @@ internal object LocalAssistant {
             .replace(Regex("(?<=\\S)[ \\t]{2,}"), " ")
     }.replace(Regex("\\n{3,}"), "\n\n").trimEnd()
 
+    fun lecture(board: String, speech: String): String {
+        val topics = sentences(board)
+        val spoken = speech.lines().flatMap { line ->
+            sentences(line).flatMap { it.split(Regex("\\s+")).chunked(36).map { words -> words.joinToString(" ") } }
+        }.distinct()
+        val groups = topics.map { mutableListOf<String>() }
+        val rest = mutableListOf<String>()
+        val index = mutableMapOf<String,MutableList<Int>>()
+        topics.forEachIndexed { i,topic ->
+            tokens(topic).distinct().filter { it.length >= 3 }.forEach { word ->
+                index.getOrPut(word) { mutableListOf() }.add(i)
+            }
+        }
+        for (line in spoken) {
+            val scores = mutableMapOf<Int,Double>()
+            tokens(line).distinct().forEach { word ->
+                val matches = index[word] ?: return@forEach
+                if (matches.size <= 30) matches.forEach { i ->
+                    scores[i] = (scores[i] ?: 0.0) + (if (' ' in word) 3.0 else 1.0)/matches.size
+                }
+            }
+            val best = scores.maxByOrNull { it.value }
+            if (best == null || best.value < 1.0) rest.add(line)
+            else if (!line.equals(topics[best.key],true)) groups[best.key].add(line)
+        }
+        return buildString {
+            appendLine("GHI CHÚ BÀI GIẢNG")
+            appendLine("\nÝ chính")
+            appendLine(summary((topics+spoken).joinToString("\n")))
+            appendLine("\nNội dung trên bảng và lời giải thích")
+            topics.forEachIndexed { i,topic ->
+                appendLine("${i+1}. $topic")
+                groups[i].forEach { appendLine("- $it") }
+            }
+            if (rest.isNotEmpty()) {
+                appendLine("\nLời giảng bổ sung")
+                rest.forEach { appendLine("- $it") }
+            }
+        }.trimEnd()
+    }
+
     fun report(input: String, photoCount: Int): String {
         val groups = List(titles.size) { mutableListOf<String>() }
         val metadata = mutableListOf<String>()

@@ -22,8 +22,8 @@ class NoteRepositoryImpl @Inject constructor(
         noteDao.observePhotos(noteId).map { photos -> photos.map { it.id to it.jpeg } }
 
     override suspend fun saveWithPhotos(note: Note, categoryIds: List<Long>, photos: List<ByteArray>, removed: List<Long>,
-        edits: Map<Long, ByteArray>) {
-        noteDao.saveWithPhotos(note.toEntity(), categoryIds, photos, removed, edits)
+        edits: Map<Long, ByteArray>): Long {
+        return noteDao.saveWithPhotos(note.toEntity(), categoryIds, photos, removed, edits)
     }
 
     override fun getAllActiveNotes(): Flow<List<Note>> {

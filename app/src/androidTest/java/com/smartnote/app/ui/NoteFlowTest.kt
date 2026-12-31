@@ -45,9 +45,10 @@ class NoteFlowTest {
     @Test
     fun createsPinsSearchesAndRestoresNote() {
         val title = "SafeNote ${System.currentTimeMillis()}"
-        compose.onNodeWithContentDescription("Tạo ghi chú").performClick()
+        compose.onNodeWithText("Tạo ghi chú").performClick()
         compose.onNodeWithText("Tiêu đề").performTextInput(title)
         compose.onNodeWithText("Nội dung ghi chú").performTextInput("Nội dung mẫu")
+        compose.onNodeWithText("Màu, danh mục và ghim").performScrollTo().performClick()
         compose.onNodeWithText("Ghim ghi chú").performScrollTo().performClick()
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForCard(title)
@@ -58,7 +59,7 @@ class NoteFlowTest {
 
         val search = compose.onNodeWithContentDescription("Tìm ghi chú")
         search.performTextInput("Không khớp $title")
-        waitForText("Chưa có ghi chú phù hợp")
+        waitForText("Không tìm thấy ghi chú")
         search.performTextReplacement(title)
         waitForCard(title)
         compose.onNode(hasClickAction() and hasText(title) and !hasSetTextAction()).performClick()
@@ -76,7 +77,7 @@ class NoteFlowTest {
         compose.waitUntil(timeoutMillis = 10_000) {
             compose.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty()
         }
-        compose.onNodeWithText("Quay lại").performClick()
+        compose.onNodeWithContentDescription("Quay lại").performClick()
         waitForCard(title)
     }
 
@@ -90,24 +91,25 @@ class NoteFlowTest {
         compose.onNode(hasSetTextAction()).performTextInput(category)
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForText(category)
-        compose.onNodeWithText("Quay lại").performClick()
+        compose.onNodeWithContentDescription("Quay lại").performClick()
 
-        compose.onNodeWithContentDescription("Tạo ghi chú").performClick()
+        compose.onNodeWithText("Tạo ghi chú").performClick()
         compose.onNodeWithText("Tiêu đề").performTextInput(title)
         compose.onNodeWithText("Nội dung ghi chú").performTextInput("**Nội dung đậm**")
         compose.onNodeWithText("Xem trước").assertDoesNotExist()
+        compose.onNodeWithText("Màu, danh mục và ghim").performScrollTo().performClick()
         compose.onNodeWithText("Vàng").performScrollTo().performClick()
         compose.onNodeWithText("Hồng").performScrollTo().performClick()
         compose.onNodeWithText(category).performScrollTo().performClick()
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForCard(title)
-        openMenu(category)
+        compose.onNode(hasText(category) and hasClickAction() and androidx.compose.ui.test.hasAnySibling(hasText("Tất cả"))).performScrollTo().performClick()
         waitForCard(title)
 
         compose.onNode(hasClickAction() and hasText(title)).performClick()
         compose.onNodeWithContentDescription("Sửa ghi chú").performClick()
         val edited = "$title đã sửa"
-        compose.onNodeWithText("Tiêu đề").performTextReplacement(edited)
+        compose.onNode(hasSetTextAction() and hasText(title)).performTextReplacement(edited)
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForText(edited)
         val saved = runBlocking { compose.activity.notes.searchNotes(edited).first().single() }
@@ -127,9 +129,9 @@ class NoteFlowTest {
             Intents.release()
         }
         compose.onNodeWithContentDescription("Quay lại").performClick()
-        openMenu("Chế độ danh sách")
+        compose.onNodeWithContentDescription("Chế độ danh sách").performClick()
         waitForCard(edited)
-        openMenu("Chế độ lưới")
+        compose.onNodeWithContentDescription("Chế độ lưới").performClick()
         waitForCard(edited)
 
         openMenu("Danh mục")
@@ -142,7 +144,7 @@ class NoteFlowTest {
         compose.onNodeWithText("Xóa danh mục $renamed?").assertIsDisplayed()
         compose.onNode(hasText("Xóa", substring = false) and hasAnyAncestor(isDialog())).performClick()
         waitForText("Chưa có danh mục")
-        compose.onNodeWithText("Quay lại").performClick()
+        compose.onNodeWithContentDescription("Quay lại").performClick()
         waitForCard(edited)
     }
 
@@ -181,9 +183,9 @@ class NoteFlowTest {
     @Test
     fun longClickOnNoteShowsMenuAndActions() {
         val title = "SafeNote LongClick ${System.currentTimeMillis()}"
-        compose.onNodeWithContentDescription("Tạo ghi chú").performClick()
+        compose.onNodeWithText("Tạo ghi chú").performClick()
         compose.onNodeWithText("Tiêu đề").performTextInput(title)
-        compose.onNodeWithText("Nội dung Markdown").performTextInput("Nội dung ấn giữ")
+        compose.onNodeWithText("Nội dung ghi chú").performTextInput("Nội dung ấn giữ")
         compose.onNodeWithText("Lưu", substring = false).performClick()
         waitForCard(title)
 

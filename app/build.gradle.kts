@@ -7,6 +7,7 @@ plugins {
 }
 
 android {
+    if (providers.gradleProperty("benchmarkDemo").orNull == "true") testBuildType = "demo"
     namespace = "com.smartnote.app"
     compileSdk = 35
 
@@ -16,6 +17,9 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+        if (providers.gradleProperty("safeNoteArm64").orNull == "true") {
+            ndk { abiFilters += "arm64-v8a" }
+        }
         resValue("string", "app_name", "SafeNote")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -50,6 +54,10 @@ android {
 }
 
 dependencies {
+    implementation(project(":localchat"))
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"))
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

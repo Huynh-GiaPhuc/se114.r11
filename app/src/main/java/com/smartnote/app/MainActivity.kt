@@ -34,6 +34,11 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var backup: NoteBackup
 
     val backupDocument = mutableStateOf<Pair<Uri, Boolean>?>(null)
+    val pendingReminder = mutableStateOf<Pair<Long,Long>?>(null)
+    suspend fun trash(id: Long) {
+        notes.moveNoteToTrash(id)
+        NoteAlarm.cancel(this,id)
+    }
     val pickedNotePhoto = mutableStateOf<Uri?>(null)
     private var reportId = 0L
     private val reportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -66,6 +71,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putLong("reportId", reportId)
+        pendingReminder.value?.let { outState.putLongArray("alarm", longArrayOf(it.first,it.second)) }
         super.onSaveInstanceState(outState)
     }
     private val notePhotoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
@@ -90,6 +96,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_SafeNote)
         super.onCreate(savedInstanceState)
+        savedInstanceState?.getLongArray("alarm")?.let { pendingReminder.value = it[0] to it[1] }
         reportId = savedInstanceState?.getLong("reportId") ?: 0L
         if (BuildConfig.BUILD_TYPE != "demo") {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

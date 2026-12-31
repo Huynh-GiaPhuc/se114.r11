@@ -15,7 +15,7 @@ import kotlinx.coroutines.*
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-private suspend fun readPhoto(bytes: ByteArray): String = withContext(Dispatchers.Default) {
+internal suspend fun readPhoto(bytes: ByteArray): String = withContext(Dispatchers.Default) {
     val bitmap = checkNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size))
     val reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     suspendCancellableCoroutine { continuation ->
@@ -62,8 +62,9 @@ internal fun AssistantTools(text: String, photos: List<ByteArray>, enabled: Bool
         }
     }
     fun scan(index: Int) = run("Chữ từ ảnh ${index+1}") { readPhoto(photos[index]) }
+    OfflineChat(text, enabled) { apply(it, false) }
     Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { menu = true }, enabled = enabled) { Text("Trợ lý AI") }
+        FilledTonalButton(onClick = { menu = true }, enabled = enabled) { Text("Soạn nhanh") }
         OutlinedButton(onClick = {
             if (photos.size == 1) scan(0) else selectPhoto = true
         }, enabled = enabled) { Text("Đọc chữ từ ảnh") }
@@ -72,7 +73,7 @@ internal fun AssistantTools(text: String, photos: List<ByteArray>, enabled: Bool
         title = { Text("Đọc chữ từ ảnh") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (photos.isEmpty()) Text("Chụp hoặc chọn ảnh đính kèm ở cuối ghi chú, rồi quay lại đây để nhận dạng chữ.")
+                if (photos.isEmpty()) Text("Chụp hoặc chọn ảnh đính kèm trong mục Ảnh đính kèm, rồi quay lại đây để nhận dạng chữ.")
                 photos.forEachIndexed { index, jpeg ->
                     NotePhotoPreview(jpeg)
                     OutlinedButton(onClick = { scan(index) }) { Text("Đọc ảnh ${index+1}") }
