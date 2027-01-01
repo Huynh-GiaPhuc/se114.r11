@@ -3,6 +3,8 @@ package com.smartnote.app.ui
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -41,6 +43,42 @@ import org.junit.runner.RunWith
 class NoteFlowTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun offlineChatControlsFitPortrait() {
+        checkOfflineChatLayout(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+    }
+
+    @Test
+    fun offlineChatControlsFitLandscape() {
+        checkOfflineChatLayout(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+    }
+
+    private fun checkOfflineChatLayout(requested: Int, orientation: Int) {
+        compose.activityRule.scenario.onActivity { it.requestedOrientation = requested }
+        try {
+            compose.waitUntil(15_000) {
+                runCatching { compose.activity.resources.configuration.orientation == orientation }.getOrDefault(false)
+            }
+            compose.onNodeWithText("Tạo ghi chú").performClick()
+            compose.onNodeWithText("Chat với AI trên máy").performScrollTo().performClick()
+            compose.onNodeWithText("Chat ngoại tuyến").assertIsDisplayed()
+            compose.onNodeWithText("Đóng").assertIsDisplayed()
+            if (ChatModel.ready(compose.activity)) {
+                val input = compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
+                input.assertIsDisplayed().performClick().performTextInput("Xin chào")
+                compose.onNodeWithText("Gửi").assertIsDisplayed()
+                compose.onNodeWithText("Đóng").assertIsDisplayed()
+            } else {
+                compose.onNodeWithText("Tải mô hình • 614 MB").assertIsDisplayed()
+            }
+            compose.onNodeWithText("Đóng").performClick()
+        } finally {
+            compose.activityRule.scenario.onActivity {
+                it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
 
     @Test
     fun createsPinsSearchesAndRestoresNote() {
