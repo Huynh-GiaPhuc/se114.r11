@@ -1,6 +1,6 @@
 # SafeNote
 
-> Ứng dụng ghi chú Android cục bộ, xây dựng bằng Kotlin và Jetpack Compose, hỗ trợ Markdown cơ bản, danh mục, thùng rác, đính kèm ảnh, khóa ứng dụng và sao lưu dữ liệu mã hóa.
+> Ứng dụng ghi chú Android cục bộ, xây dựng bằng Kotlin và Jetpack Compose, hỗ trợ Markdown cơ bản, OCR, trợ lý AI ngoại tuyến, nhận dạng giọng nói, danh mục, thùng rác, đính kèm ảnh, khóa ứng dụng và sao lưu dữ liệu mã hóa.
 
 ## Mục lục
 
@@ -30,6 +30,8 @@
 - Hỗ trợ định dạng Markdown cơ bản trong trình soạn thảo;
 - Lưu trữ an toàn với Room, SQLCipher và Android Keystore;
 - Cung cấp thùng rác, ghim ghi chú, danh mục và đính kèm hình ảnh;
+- Cung cấp OCR, tóm tắt, chat AI và nhận dạng giọng nói chạy ngoại tuyến trên thiết bị;
+- Hỗ trợ tổng hợp bài giảng từ ảnh/ghi âm và đặt báo thức theo nội dung ghi chú;
 - Xây dựng luồng sao lưu và khôi phục dữ liệu mã hóa;
 - Kiểm thử trên cấu hình điện thoại, máy tính bảng và quy trình CI của GitHub Actions.
 
@@ -50,7 +52,25 @@
 - Nút định dạng đậm, nghiêng và mã;
 - Chế độ xem Markdown và bản xem trước;
 - Thêm danh mục trực tiếp trong giao diện ghi chú;
-- Chụp ảnh đính kèm bằng CameraX hoặc chọn ảnh từ thư viện.
+- Chụp ảnh đính kèm bằng CameraX hoặc chọn ảnh từ thư viện;
+- Xuất ghi chú có ảnh thành PDF chia sẻ.
+
+### OCR và AI ngoại tuyến
+
+- Đọc chữ từ ảnh đính kèm bằng Google ML Kit Text Recognition;
+- Tóm tắt ý chính bằng TextRank, chuẩn hóa dấu câu/khoảng trắng và tạo báo cáo thực hành bằng Naive Bayes;
+- Tổng hợp bài giảng từ văn bản OCR và ghi âm; nhận dạng giọng nói bằng Vosk hoặc Whisper Tiny INT8;
+- Chat với mô hình Qwen3 0.6B tải tùy chọn và chạy hoàn toàn trên thiết bị bằng LiteRT-LM;
+- Cho phép xem, chỉnh và chèn kết quả trước khi thay hoặc thêm vào ghi chú;
+- OCR, mô hình ngoại tuyến và dữ liệu chat không cần API key; không gửi ảnh, ghi chú hay ghi âm đến dịch vụ AI bên ngoài.
+
+### Bài giảng và báo thức
+
+- Nhận dạng giọng nói trực tiếp hoặc từ tệp âm thanh;
+- Chọn Vosk hoặc Whisper Tiny làm bộ nhận dạng;
+- Hợp nhất chữ OCR và lời giảng thành dàn ý bài giảng;
+- Đọc ngày và giờ trong tiêu đề/nội dung để tạo báo thức;
+- Tắt hoặc báo lại báo thức từ thông báo của Android.
 
 ### Tổ chức và tìm kiếm
 
@@ -86,9 +106,14 @@
 | Cơ sở dữ liệu | Room + SQLCipher + SQLite |
 | Bảo mật | Android Security Crypto, Biometric, Android Keystore |
 | Camera | CameraX |
+| OCR | Google ML Kit Text Recognition |
+| Trợ lý ngoại tuyến | TextRank, Naive Bayes, LiteRT-LM và Qwen3 0.6B |
+| Nhận dạng giọng nói | Vosk hoặc sherpa-onnx Whisper Tiny INT8 |
 | Unit test | JUnit |
 | UI test | AndroidX Test, Espresso, Compose UI Test |
 | CI | GitHub Actions |
+
+Các thành phần OCR/AI được xử lý trên thiết bị. Mô hình Vosk và Whisper được đặt trong tài nguyên APK; mô hình chat Qwen3 0.6B khoảng 614 MB được tải riêng khi người dùng chọn tính năng chat và lưu trong thư mục không sao lưu của ứng dụng.
 
 Phiên bản phụ thuộc chính được quản lý tập trung trong `gradle/libs.versions.toml`.
 
@@ -113,6 +138,7 @@ Luồng chính:
 3. DAO Room thực hiện truy vấn ghi chú, danh mục và đính kèm.
 4. Hilt cung cấp database, repository và security manager.
 5. Hệ thống lưu trữ Android quản lý ảnh, tệp sao lưu và SharedPreferences.
+6. OCR và tác vụ AI chạy cục bộ trong `ui/`; mô hình chat được LiteRT-LM nạp theo yêu cầu của người dùng.
 
 ## Yêu cầu môi trường
 
@@ -120,7 +146,8 @@ Luồng chính:
 - JDK 17;
 - Android SDK 35;
 - Thiết bị Android hoặc máy ảo chạy Android 8.0 trở lên (API 26+);
-- Tùy chọn: thiết bị hỗ trợ sinh trắc học để kiểm thử xác thực khuôn mặt/vân tay.
+- Tùy chọn: thiết bị hỗ trợ sinh trắc học để kiểm thử xác thực khuôn mặt/vân tay;
+- Tùy chọn: khoảng 1,5 GB dung lượng trống và kết nối mạng ban đầu để tải mô hình chat Qwen3.
 
 Dự án được cấu hình để Gradle sử dụng JDK 17. Có thể tham khảo:
 
@@ -148,6 +175,12 @@ cd se114.r11
 ```powershell
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:installDebug
+```
+
+Chỉ build demo cho thiết bị ARM64:
+
+```powershell
+.\gradlew.bat :app:assembleDemo -PsafeNoteArm64=true
 ```
 
 Hoặc tạo bản demo:
@@ -181,6 +214,8 @@ Máy ảo hoặc thiết bị Android phải được kết nối:
 Các bộ test hiện có gồm:
 
 - Unit test định dạng Markdown;
+- Unit test trợ lý, tóm tắt, chat prompt và luồng bài giảng;
+- Test nhận dạng giọng nói và hiệu năng bài giảng;
 - Instrumentation test luồng tạo/sửa/tìm kiếm/xóa ghi chú;
 - Instrumentation test repository và dữ liệu Room.
 
@@ -216,7 +251,9 @@ Giới hạn dữ liệu sao lưu hiện tại là 16 MiB. Các dữ liệu ngo�
 - Tùy chọn giao diện;
 - Tệp đính kèm cũ nằm ngoài bảng ảnh hiện tại;
 - Mật khẩu/PIN và thông tin xác thực ứng dụng;
-- Trạng thái đăng nhập bên ngoài ứng dụng.
+- Trạng thái đăng nhập bên ngoài ứng dụng;
+- Lịch báo thức và mô hình AI tải riêng;
+- Dữ liệu phục hồi bài giảng và tệp ghi âm tạm.
 
 ## Cấu trúc thư mục
 
@@ -230,13 +267,11 @@ app/src/main/java/com/smartnote/app/
 │   ├── model/          # Domain model
 │   └── repository/     # Repository interface
 ├── security/           # PIN, biometric và crypto
-├── ui/                 # Composable screens và CameraX
+├── ui/                 # Compose, OCR, AI, speech và CameraX
+│   └── AssistantTools.kt, OfflineChat.kt, LectureTool.kt
 └── utils/              # Tiện ích dùng chung
 
-app/src/test/           # JVM unit test
-app/src/androidTest/    # Android instrumentation test
-docs/                   # Tài liệu nghiệm thu và hướng dẫn
-.github/workflows/      # GitHub Actions CI
+localchat/src/main/     # Runtime LiteRT-LM cho chat ngoại tuyến
 ```
 
 ## CI/CD
@@ -257,21 +292,27 @@ Các tính năng sau có thể xuất hiện trong tài liệu khái niệm ho�
 - Chưa có đồng bộ cloud giữa nhiều thiết bị;
 - Chưa có tài khoản đăng nhập hoặc backend;
 - Chưa có liên kết hai chiều hoặc knowledge graph;
-- Chưa có OCR/AI tóm tắt;
+- OCR có thể sai ký hiệu, chữ viết tay, dấu tiếng Việt hoặc số trong điều kiện thiếu sáng;
+- AI trích xuất/phân loại không thay thế mô hình sinh văn bản hoặc kiểm chứng kết quả thực nghiệm;
+- Chat Qwen3 cần tải mô hình khoảng 614 MB và có thể chậm hoặc sai với thiết bị cấu hình thấp;
+- Nhận dạng giọng nói có thể sai tên riêng, số, công thức và thuật ngữ chuyên ngành;
 - Chưa có widget màn hình chính hoặc cửa sổ ghi chú nổi;
-- Chưa có nhắc nhở theo lịch;
-- Chưa hỗ trợ xuất PDF/Markdown thành tệp;
+- Xuất Markdown thành tệp chưa được hỗ trợ;
+- Báo thức không được lưu trong bản sao lưu và cần đặt lại sau khi khôi phục;
 - Sao lưu và khôi phục vẫn là luồng cục bộ một người dùng.
 
 ## Kế hoạch phát triển
 
-- [ ] Thêm lời nhắc theo thời gian;
-- [ ] Hỗ trợ markdown renderer đầy đủ hơn;
-- [ ] Hỗ trợ OCR và trích xuất văn bản từ ảnh;
-- [ ] Tối ưu quản lý tệp đính kèm và dung lượng backup;
-- [ ] Thêm widget tạo ghi chú nhanh;
+- [x] Hỗ trợ OCR và trích xuất văn bản từ ảnh;
+- [x] Hỗ trợ tóm tắt, chuẩn hóa văn bản và tạo báo cáo thực hành ngoại tuyến;
+- [x] Hỗ trợ tổng hợp bài giảng từ ảnh và giọng nói;
+- [x] Hỗ trợ chat AI ngoại tuyến bằng Qwen3 0.6B;
+- [x] Thêm lời nhắc theo thời gian;
+- [x] Hỗ trợ xuất PDF có ảnh;
 - [ ] Thêm đồng bộ cloud có xác thực nếu cần;
 - [ ] Mở rộng bộ test giao diện và test luồng PIN/sinh trắc học;
+- [ ] Thêm widget tạo ghi chú nhanh;
+- [ ] Hỗ trợ xuất Markdown thành tệp;
 - [ ] Chuẩn hóa quy trình ký và phát hành release.
 
 ## Đóng góp
@@ -289,6 +330,10 @@ Khi phát hiện lỗi, vui lòng tạo Issue kèm phiên bản Android, cấu h
 ## Tài liệu liên quan
 
 - [`docs/SAFENOTE-UAT.md`](docs/SAFENOTE-UAT.md): kịch bản nghiệm thu, kết quả kiểm thử và hướng dẫn demo;
+- [`docs/AI-OFFLINE.md`](docs/AI-OFFLINE.md): hướng dẫn OCR, trợ lý và chat AI ngoại tuyến;
+- [`docs/OFFLINE-CHAT.md`](docs/OFFLINE-CHAT.md): quy trình tải và sử dụng chat Qwen3 ngoại tuyến;
+- [`docs/LECTURE-ALARMS.md`](docs/LECTURE-ALARMS.md): OCR bài giảng, nhận dạng giọng nói và báo thức;
+- [`docs/LONG-LECTURE-TEST.md`](docs/LONG-LECTURE-TEST.md): kịch bản và kết quả benchmark nhận dạng bài giảng dài;
 - [`app/build.gradle.kts`](app/build.gradle.kts): cấu hình Android và dependency;
 - [`gradle/libs.versions.toml`](gradle/libs.versions.toml): danh sách thư viện và phiên bản;
 - [`.github/workflows/android.yml`](.github/workflows/android.yml): quy trình CI/CD.
