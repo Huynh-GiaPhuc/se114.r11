@@ -71,13 +71,20 @@ internal fun OfflineChat(note: String, enabled: Boolean, insert: (String) -> Uni
         dismissButton = { TextButton(onClick = { removing = false }) { Text("Hủy") } })
     Dialog(onDismissRequest = { open = false }, properties = DialogProperties(
         usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = true
+        decorFitsSystemWindows = false
     )) {
         Surface(Modifier.fillMaxSize()) {
             Column(
-                Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(horizontal = 16.dp)
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text("Chat ngoại tuyến", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = { open = false }) { Text("Đóng") }
                 }
@@ -132,44 +139,49 @@ internal fun OfflineChat(note: String, enabled: Boolean, insert: (String) -> Uni
                             }
                         }
                     }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (status.isNotBlank()) Text(status, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
-                    if (partial != null) {
-                        OutlinedButton(onClick = { running?.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Dừng trả lời") }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (note.isNotBlank()) {
-                                Checkbox(include, { include = it; turns.clear() }, enabled = !busy)
-                                Text(if (note.length > 1500) "Dùng 1.500 ký tự đầu" else "Dùng ghi chú", Modifier.weight(1f),
-                                    style = MaterialTheme.typography.labelLarge)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                    ) {
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (status.isNotBlank()) Text(status, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+                        if (partial != null) {
+                            OutlinedButton(onClick = { running?.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Dừng trả lời") }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (note.isNotBlank()) {
+                                    Checkbox(include, { include = it; turns.clear() }, enabled = !busy)
+                                    Text(if (note.length > 1500) "Dùng 1.500 ký tự đầu" else "Dùng ghi chú", Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelLarge)
+                                }
+                                if (turns.isNotEmpty()) TextButton(enabled = !busy, onClick = { turns.clear() }) { Text("Chat mới") }
                             }
-                            if (turns.isNotEmpty()) TextButton(enabled = !busy, onClick = { turns.clear() }) { Text("Chat mới") }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(question,{ if (it.length <= 600) question = it }, Modifier.weight(1f),
-                                enabled = !busy, placeholder = { Text("Nhập yêu cầu…") }, maxLines = 4)
-                            Button(enabled = !busy && question.isNotBlank(), onClick = {
-                                val q = question.trim()
-                                val prompt = chatPrompt(if (include) note else "", turns, q)
-                                execute("Đang trả lời trên máy…","Chưa tạo được câu trả lời. Thử câu ngắn hơn hoặc tắt dùng ghi chú.") {
-                                    partial = ""
-                                    val owner = currentCoroutineContext().job
-                                    val answer = ChatModel.answer(c,prompt) { text ->
-                                        scope.launch {
-                                            if (owner.isActive && running === owner) {
-                                                partial = text
-                                                status = ""
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(question,{ if (it.length <= 600) question = it }, Modifier.weight(1f),
+                                    enabled = !busy, placeholder = { Text("Nhập yêu cầu…") }, maxLines = 4)
+                                Button(enabled = !busy && question.isNotBlank(), onClick = {
+                                    val q = question.trim()
+                                    val prompt = chatPrompt(if (include) note else "", turns, q)
+                                    execute("Đang trả lời trên máy…","Chưa tạo được câu trả lời. Thử câu ngắn hơn hoặc tắt dùng ghi chú.") {
+                                        partial = ""
+                                        val owner = currentCoroutineContext().job
+                                        val answer = ChatModel.answer(c,prompt) { text ->
+                                            scope.launch {
+                                                if (owner.isActive && running === owner) {
+                                                    partial = text
+                                                    status = ""
+                                                }
                                             }
                                         }
+                                        turns.add(q to answer)
+                                        question = ""
                                     }
-                                    turns.add(q to answer)
-                                    question = ""
-                                }
-                            }) { Text("Gửi") }
+                                }) { Text("Gửi") }
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
             }
         }
     }
