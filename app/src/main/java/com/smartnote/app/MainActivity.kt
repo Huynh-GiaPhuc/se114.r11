@@ -2,7 +2,6 @@ package com.smartnote.app
 
 import android.os.Bundle
 import android.net.Uri
-import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
@@ -98,9 +97,6 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         savedInstanceState?.getLongArray("alarm")?.let { pendingReminder.value = it[0] to it[1] }
         reportId = savedInstanceState?.getLong("reportId") ?: 0L
-        if (BuildConfig.BUILD_TYPE != "demo") {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
         enableEdgeToEdge()
         setContent { SafeNote(this) }
     }

@@ -69,9 +69,14 @@ internal fun OfflineChat(note: String, enabled: Boolean, insert: (String) -> Uni
             execute("Đang xóa…","Không xóa được mô hình.") { ChatModel.remove(c); ready = false; turns.clear() }
         }) { Text("Xóa") } },
         dismissButton = { TextButton(onClick = { removing = false }) { Text("Hủy") } })
-    Dialog(onDismissRequest = { open = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { open = false }, properties = DialogProperties(
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = true
+    )) {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
+            Column(
+                Modifier.fillMaxSize().navigationBarsPadding().imePadding().padding(horizontal = 16.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Chat ngoại tuyến", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = { open = false }) { Text("Đóng") }
