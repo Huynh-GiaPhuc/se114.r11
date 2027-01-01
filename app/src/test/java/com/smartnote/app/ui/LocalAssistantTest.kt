@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocalAssistantTest {
+    @Test fun lectureCanBeSummarizedWithoutBoardPhoto() {
+        val speech = "Voltage is measured in volts.\nCurrent is measured in amperes."
+        val result = LocalAssistant.lecture("",speech)
+        for (line in speech.lines()) assertTrue(result.contains(line))
+    }
+
     @Test fun summaryOnlyUsesEvidence() {
         val lines = listOf("Lắp mạch điện.", "Đo điện áp của mạch điện.", "Ghi điện áp.", "Tắt nguồn.")
         val summary = LocalAssistant.summary(lines.joinToString("\n")).lines()

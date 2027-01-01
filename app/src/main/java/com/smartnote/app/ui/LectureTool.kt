@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -57,6 +58,7 @@ private class Clip(val context: Context) {
 @Composable
 internal fun LectureTool(photos: List<ByteArray>,enabled: Boolean, insert: (String)->Unit) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val owner = LocalLifecycleOwner.current
     val clip = remember { Clip(ctx) }
     val scope = rememberCoroutineScope()
@@ -147,12 +149,20 @@ internal fun LectureTool(photos: List<ByteArray>,enabled: Boolean, insert: (Stri
     }
     LaunchedEffect(recording) {
         if (recording) {
+            elapsed = 0
             val start = SystemClock.elapsedRealtime()
             while (recording) {
                 elapsed = ((SystemClock.elapsedRealtime()-start)/1000).toInt()
                 delay(500)
             }
         }
+    }
+    // Prevent screen timeout from ending an in-progress foreground lecture recording.
+    // Restore the previous setting when stopping or leaving the tool.
+    DisposableEffect(view,recording) {
+        val previous = view.keepScreenOn
+        if (recording) view.keepScreenOn = true
+        onDispose { if (recording) view.keepScreenOn = previous }
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) transcribe(it,false)
@@ -273,7 +283,7 @@ internal fun LectureTool(photos: List<ByteArray>,enabled: Boolean, insert: (Stri
         dismissButton = { TextButton(enabled = !recording,onClick = { if (busy) job?.cancel() else open = false }) {
             Text(if (busy) "Hủy xử lý" else "Đóng")
         } },
-        confirmButton = { Button(enabled = !busy && !recording && board.isNotBlank() && speech.isNotBlank(),onClick = {
+        confirmButton = { Button(enabled = !busy && !recording && speech.isNotBlank(),onClick = {
             job = scope.launch {
                 try { draft = withContext(Dispatchers.Default) { LocalAssistant.lecture(board,speech) } }
                 finally { job = null }

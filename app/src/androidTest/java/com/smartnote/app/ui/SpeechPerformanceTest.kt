@@ -42,6 +42,32 @@ class SpeechPerformanceTest {
     @Test fun baseline() = benchmark("baseline")
     @Test fun vosk() = benchmark("VOSK")
     @Test fun whisper() = benchmark("WHISPER")
+    @Test fun quietLecture() = runBlocking {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val ctx = test.targetContext
+        val file = File.createTempFile("quiet-lecture", ".wav", ctx.cacheDir)
+        try {
+            val original = test.context.assets.open("lecture.wav").use { it.readBytes() }
+            val offset = original.toString(Charsets.ISO_8859_1).indexOf("data") + 8
+            require(offset >= 12)
+            val quiet = original.copyOf()
+            val pcm = ByteBuffer.wrap(quiet).order(ByteOrder.LITTLE_ENDIAN)
+            // Simulate a quieter microphone signal with low-level room noise.
+            val random = java.util.Random(114)
+            for (i in offset until quiet.size-1 step 2) {
+                pcm.putShort(i, (pcm.getShort(i).toInt()/8 + random.nextInt(17)-8).toShort())
+            }
+            for (mode in SpeechMode.entries) {
+                file.writeBytes(original)
+                val reference = LectureAudio.recognizeWith(ctx,Uri.fromFile(file),mode,true,{}, {})
+                file.writeBytes(quiet)
+                val actual = LectureAudio.recognizeWith(ctx,Uri.fromFile(file),mode,true,{}, {})
+                Log.i("SafeNoteBench", "$mode quiet reference=$reference actual=$actual")
+                check(reference.isNotBlank() && actual.isNotBlank())
+            }
+        } finally { file.delete() }
+        Unit
+    }
     @Test fun archive() {
         val store = LectureArchive.create(InstrumentationRegistry.getInstrumentation().targetContext)
         try {

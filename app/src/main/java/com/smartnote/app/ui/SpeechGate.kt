@@ -1,5 +1,6 @@
 package com.smartnote.app.ui
 
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /** 16 kHz mono. Keep 240 ms before and 480 ms after speech. */
@@ -12,7 +13,9 @@ internal class SpeechGate(private val enabled: Boolean, private val output: (Sho
     private var size = 0
     private var previous = 0f
     private var highPass = 0f
-    private var noise = 25.0
+    // Start conservatively: a distant lecturer may be much quieter than dictation.
+    private var noise = 8.0
+    private var gain = 1.0
     var sent = 0L
         private set
     var total = 0L
@@ -38,16 +41,16 @@ internal class SpeechGate(private val enabled: Boolean, private val output: (Sho
         var energy = 0L
         for (i in 0 until size) energy += frame[i].toLong()*frame[i]
         val rms = sqrt(energy.toDouble()/size)
-        val voiced = rms >= (noise * 2.6).coerceIn(48.0,240.0)
+        val voiced = rms >= (noise * 2.6).coerceIn(24.0,240.0)
         if (!voiced) noise += (rms-noise)*0.06
         if (voiced) left = 25
         if (left > 0) {
             while (pending > 0) {
-                output(history[(head+history.size-pending)%history.size],frame.size)
+                emit(history[(head+history.size-pending)%history.size],frame.size)
                 sent += frame.size
                 pending--
             }
-            output(frame,size)
+            emit(frame,size)
             sent += size
             left--
         } else if (size == frame.size) {
@@ -56,6 +59,24 @@ internal class SpeechGate(private val enabled: Boolean, private val output: (Sho
             pending = minOf(history.size,pending+1)
         }
         size = 0
+    }
+
+    /** Gentle, bounded gain before recognition. Never amplify digital silence or clip peaks. */
+    private val normalized = ShortArray(frame.size)
+    private fun emit(samples: ShortArray, count: Int) {
+        var peak = 0
+        var energy = 0L
+        for (i in 0 until count) {
+            val sample = samples[i].toInt()
+            peak = maxOf(peak,abs(sample))
+            energy += sample.toLong()*sample
+        }
+        val rms = sqrt(energy.toDouble()/count)
+        val target = if (rms >= 24.0) (900.0/rms).coerceIn(1.0,8.0) else 1.0
+        gain += (target-gain)*0.25
+        val safeGain = if (peak == 0) 1.0 else minOf(gain,32767.0/peak)
+        for (i in 0 until count) normalized[i] = (samples[i]*safeGain).toInt().toShort()
+        output(normalized,count)
     }
 
     fun finish() { if (size > 0) process() }

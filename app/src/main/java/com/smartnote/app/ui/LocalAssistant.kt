@@ -94,13 +94,13 @@ internal object LocalAssistant {
             appendLine("GHI CHÚ BÀI GIẢNG")
             appendLine("\nÝ chính")
             appendLine(summary((topics+spoken).joinToString("\n")))
-            appendLine("\nNội dung trên bảng và lời giải thích")
+            if (topics.isNotEmpty()) appendLine("\nNội dung trên bảng và lời giải thích")
             topics.forEachIndexed { i,topic ->
                 appendLine("${i+1}. $topic")
                 groups[i].forEach { appendLine("- $it") }
             }
             if (rest.isNotEmpty()) {
-                appendLine("\nLời giảng bổ sung")
+                appendLine(if (topics.isEmpty()) "\nNội dung lời giảng" else "\nLời giảng bổ sung")
                 rest.forEach { appendLine("- $it") }
             }
         }.trimEnd()
